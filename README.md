@@ -1,0 +1,131 @@
+# challenge-mcp
+
+An MCP server for iteratively developing a **C# bot** (`solution/solution.cs`) for the
+sibling [`challenge`](../challenge) CodinGame game ("SnakeBot"). It lets an agent edit,
+compile, and play the bot against opponents without leaving the conversation.
+
+## Tools
+
+| Tool | Description |
+|------|-------------|
+| `read` | Read one of the 4 project files with line numbers. `file`: `solution.cs` (default), `test.stdin.txt`, `test.stdout.txt`, `test.stderr.txt`. `offset`/`limit` optional. |
+| `rgrep` | Regex-search the project files; returns `file:lineno:line`. Params: `pattern`, `file?` (`all` default), `ignore_case?`, `max_matches?`. |
+| `write` | Overwrite `solution.cs` with `content`. |
+| `edit` | Exact string replace (`old_string`, `new_string`, `replace_all?`). |
+| `compile` | `dotnet build -c Release` the solution; returns C# diagnostics on failure. |
+| `test` | Play a headless game of the compiled solution vs an opponent. Returns scores, winner, line counts of the captured stream files (not inlined), and remaining test calls. Params: `opponent?`, `seed?`. Budget-limited. |
+| `submit` | Like `test` but with no opponent choice (always the default opponent) and a separate, smaller budget — for scored attempts. Returns the same info plus remaining submissions. Params: `seed?`. Budget-limited. |
+
+### Replays
+
+Every `test` and `submit` writes the full match to `replays/<kind>-<NNN>.json` (e.g.
+`replays/test-001.json`), numbered by the attempt it consumed. This file is the exact
+`game.json` the CodinGame web viewer consumes — captured from the engine's own
+`GameResultDto` after the headless `simulate()` run — so any past game can be replayed
+visually. The `test`/`submit` response prints the path and the command to watch it.
+
+To replay one in the web UI:
+
+```sh
+make -C challenge-mcp replay REPLAY=replays/test-001.json   # add PORT=8899 to change port
+# then open http://localhost:8888/test.html
+```
+
+This runs [`runner/ReplayServer.java`](runner/ReplayServer.java), which serves the saved replay through the engine's
+`Renderer` (deploying the viewer assets and serving `game.json`) — no re-simulation, so the
+replay is deterministic. It blocks until you Ctrl-C.
+
+### Run state: reset / save / restore
+
+A *run* is the bot plus its artifacts: `solution/solution.cs`, the captured `replays/`,
+the `test.*.txt` stream logs, and the `.counters.json` budget. Manage them via the Makefile:
+
+```sh
+make reset                 # recover the clean base: restore baseline/solution.cs,
+                           #   clear replays / streams / counters / build output
+make save NAME=my-run      # snapshot the current run into runs/my-run/
+make restore NAME=my-run   # restore that run into the working tree
+make list-runs             # list saved runs (with timestamp, counters, replay count)
+```
+
+- The pristine starting point is checked in at [`baseline/solution.cs`](baseline/solution.cs); `make reset` copies it
+  over the working `solution.cs`. (It lives outside `solution/` so the `.csproj` never tries
+  to compile two `Main`s.)
+- Snapshots live under `runs/<name>/` (gitignored) and capture `solution.cs`, `replays/`, the
+  stream logs, the counters, and a `meta.txt`. `restore` overwrites the working copies and
+  clears build output, so run the `compile` tool (or `make build-solution`) afterward.
+
+### Call budgets
+
+`test` and `submit` each have an independent, configurable maximum number of calls. Every response reports how many calls remain. Limits are set on the MCP server definition in the repo-root [`.mcp.json`](../.mcp.json):
+
+```json
+"env": {
+  "CHALLENGE_MCP_TEST_LIMIT": "50",
+  "CHALLENGE_MCP_SUBMIT_LIMIT": "5"
+}
+```
+
+A non-positive value means unlimited. Counts persist to `.counters.json` (gitignored) so the budget survives server restarts; delete that file to reset. Pre-flight failures (not compiled, challenge not built) do **not** consume a call — only a launched game does.
+
+### Captured streams
+
+During `test`, the solution (player 0) runs through [`runner/agent-wrapper.sh`](runner/agent-wrapper.sh), which tees its three streams to files in this directory (overwritten each run):
+
+- `test.stdin.txt` — the per-turn game state the engine sent to the bot
+- `test.stdout.txt` — the actions the bot emitted
+- `test.stderr.txt` — the bot's debug output
+
+Inspect them with `read` (e.g. `file: "test.stderr.txt"`) or `rgrep` (e.g. `pattern: "Exception"`). The wrapper uses `stdbuf -i0 -o0` so teeing does not break the turn-timing the engine enforces.
+
+### Opponents
+
+All opponent configuration lives in [`opponents/opponents.json`](opponents/opponents.json):
+
+```json
+{
+  "opponents": {
+    "boss": "python3 config/Boss.py"
+  },
+  "testAvailable": ["boss", "self"],
+  "submitOpponent": "boss"
+}
+```
+
+- `opponents` — the registry mapping a name to its agent command (run with the working
+  directory set to `challenge/`, so relative paths like `config/Boss.py` resolve). Add a
+  bot by dropping a script under `challenge/config/` and adding a `name -> command` entry.
+- `testAvailable` — the names `test` will accept. `test` rejects anything outside this
+  list. `"self"` is a built-in pseudo-opponent (the solution playing a copy of itself) and
+  needs no registry entry.
+- `submitOpponent` — the single opponent `submit` always plays.
+
+Changes take effect on the next `test`/`submit` call (no restart needed); a restart only
+refreshes the enum/defaults advertised in the tool schemas.
+
+## Setup
+
+```sh
+cd challenge-mcp
+make bootstrap   # installs the .NET SDK and builds the challenge engine
+make build       # npm install + compiles the launcher + builds the solution
+make verify      # confirms dotnet / java / node are present
+```
+
+`make bootstrap` installs the .NET SDK 8.0 via Microsoft's official script into
+`~/.dotnet` and symlinks `dotnet` into `/usr/local/bin` so the MCP server can find it.
+
+## How it works
+
+- The challenge is a Java/Maven game; agents are arbitrary shell commands that talk the
+  protocol in [`../prompt.txt`](../prompt.txt) / [`../challenge/config/stub.txt`](../challenge/config/stub.txt) over stdin/stdout.
+- `compile` builds `solution.cs` to `solution/bin/Release/net8.0/solution.dll`.
+- `test` runs [`runner/SolutionRunner.java`](runner/SolutionRunner.java) — a headless launcher that calls the engine's
+  `MultiplayerGameRunner.simulate()` and prints the `GameResult` (scores, per-agent
+  stderr, summaries, failCause) as JSON. It runs with the working directory set to
+  `challenge/` so relative agent commands resolve. The solution always plays as player 0.
+
+## Registration
+
+The repo-root [`.mcp.json`](../.mcp.json) registers this server (`node challenge-mcp/server.js`).
+Restart Claude Code after first setup so the tools load.

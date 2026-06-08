@@ -1,0 +1,175 @@
+# Makefile for challenge-mcp
+# Bootstraps the .NET SDK and builds everything the MCP server needs:
+#   - the C# solution (solution/solution.dll)
+#   - the headless game launcher (bin/SolutionRunner.class)
+#   - the sibling challenge game engine (via ../challenge)
+#
+# Usage:
+#   make            # show this help
+#   make bootstrap  # install .NET SDK + build the challenge engine
+#   make build      # npm install + compile runner + dotnet build solution
+#   make verify     # print dotnet / java / node versions
+#   make setup      # bootstrap + build (one-shot from a fresh machine)
+
+DOTNET_CHANNEL ?= 8.0
+DOTNET_DIR     ?= $(HOME)/.dotnet
+CHALLENGE       = ../challenge
+DEPS_CP         = $(CHALLENGE)/target/deps-classpath.txt
+BIN_DIR         = bin
+PORT           ?= 8888
+REPLAY         ?=
+
+# Run state: the working bot, its pristine baseline, and saved-run snapshots.
+SOLUTION    = solution/solution.cs
+BASELINE    = baseline/solution.cs
+RUNS_DIR    = runs
+REPLAYS_DIR = replays
+STREAMS     = test.stdin.txt test.stdout.txt test.stderr.txt
+COUNTERS    = .counters.json
+DOTNET_OUT  = solution/bin solution/obj
+NAME       ?=
+
+.DEFAULT_GOAL := help
+
+.PHONY: help
+help:
+	@echo "Targets:"
+	@echo "  make bootstrap  - install .NET SDK + build the challenge engine"
+	@echo "  make build      - npm install + compile runner + build solution"
+	@echo "  make setup      - bootstrap + build"
+	@echo "  make verify     - print toolchain versions"
+	@echo "  make replay REPLAY=replays/test-001.json [PORT=8888]"
+	@echo "                  - serve a saved replay at http://localhost:PORT/test.html"
+	@echo "  make reset      - restore the clean baseline solution.cs; clear run scratch"
+	@echo "  make save NAME=x   - snapshot the current run (solution + replays + streams)"
+	@echo "  make restore NAME=x- restore a saved run"
+	@echo "  make list-runs  - list saved runs"
+
+# --- bootstrap -------------------------------------------------------------
+.PHONY: bootstrap
+bootstrap: install-dotnet build-challenge
+	@echo "Bootstrap complete."
+
+# Install the .NET SDK via Microsoft's official script (no root needed for the
+# SDK itself); symlink into /usr/local/bin so `dotnet` is on PATH for the MCP
+# server process. Idempotent.
+.PHONY: install-dotnet
+install-dotnet:
+	@if command -v dotnet >/dev/null 2>&1; then \
+		echo "dotnet already present: $$(dotnet --version)"; \
+	else \
+		echo "Installing .NET SDK $(DOTNET_CHANNEL) into $(DOTNET_DIR) ..."; \
+		curl -fsSL https://dot.net/v1/dotnet-install.sh -o /tmp/dotnet-install.sh; \
+		bash /tmp/dotnet-install.sh --channel $(DOTNET_CHANNEL) --install-dir $(DOTNET_DIR); \
+		if ln -sf $(DOTNET_DIR)/dotnet /usr/local/bin/dotnet 2>/dev/null; then \
+			echo "Linked $(DOTNET_DIR)/dotnet -> /usr/local/bin/dotnet"; \
+		else \
+			sudo ln -sf $(DOTNET_DIR)/dotnet /usr/local/bin/dotnet; \
+		fi; \
+		dotnet --version; \
+	fi
+
+# Build the challenge engine (referee + test launcher) and cache its dependency
+# classpath, both of which the `test` tool relies on.
+.PHONY: build-challenge
+build-challenge:
+	$(MAKE) -C $(CHALLENGE) build
+	@if [ ! -f $(DEPS_CP) ]; then \
+		echo "Caching challenge dependency classpath ..."; \
+		cd $(CHALLENGE) && mvn -q dependency:build-classpath -Dmdep.outputFile=target/deps-classpath.txt; \
+	fi
+
+# --- build -----------------------------------------------------------------
+.PHONY: build
+build: npm-install build-runner build-solution
+	@echo "Build complete."
+
+.PHONY: npm-install
+npm-install:
+	npm install --no-fund --no-audit
+
+# Compile the headless launcher + replay server against the challenge classpath.
+.PHONY: build-runner
+build-runner:
+	@mkdir -p $(BIN_DIR)
+	javac -cp "$(CHALLENGE)/target/classes:$(CHALLENGE)/target/test-classes:$$(cat $(DEPS_CP))" \
+		-d $(BIN_DIR) runner/SolutionRunner.java runner/ReplayServer.java
+
+.PHONY: build-solution
+build-solution:
+	dotnet build -c Release --nologo solution/solution.csproj
+
+# --- misc ------------------------------------------------------------------
+.PHONY: verify
+verify:
+	@dotnet --version 2>/dev/null && echo "dotnet OK" || echo "dotnet NOT found (run make bootstrap)"
+	@java -version 2>&1 | head -1
+	@node --version
+
+.PHONY: setup
+setup: bootstrap build
+	@echo "Setup complete. The MCP server is registered via the repo-root .mcp.json."
+
+# Serve a saved replay (a game.json written by test/submit) in the web viewer.
+# Runs from the challenge/ dir so the runner finds its view assets, exactly like
+# `make run`. Blocks until you Ctrl-C. REPLAY may be relative to challenge-mcp/.
+.PHONY: replay
+replay:
+	@test -n "$(REPLAY)" || { echo "usage: make replay REPLAY=replays/test-001.json [PORT=8888]"; exit 2; }
+	@replay_abs="$$(cd "$$(dirname "$(REPLAY)")" && pwd)/$$(basename "$(REPLAY)")"; \
+	echo "Serving $$replay_abs at http://localhost:$(PORT)/test.html (Ctrl-C to stop)"; \
+	cd $(CHALLENGE) && java -cp "target/classes:target/test-classes:$$(cat target/deps-classpath.txt):$(CURDIR)/$(BIN_DIR)" \
+		ReplayServer $(PORT) "$$replay_abs"
+
+# --- run state: reset / save / restore -------------------------------------
+# A "run" is the bot plus its artifacts: solution.cs, the captured replays and
+# stream logs, and the test/submit budget counters.
+
+# Recover the clean base setup: restore the pristine baseline solution.cs and
+# clear all run scratch (replays, stream logs, counters, build output).
+.PHONY: reset
+reset:
+	@test -f $(BASELINE) || { echo "no baseline at $(BASELINE)"; exit 1; }
+	@cp $(BASELINE) $(SOLUTION)
+	@rm -rf $(REPLAYS_DIR) $(DOTNET_OUT)
+	@rm -f $(STREAMS) $(COUNTERS)
+	@echo "Reset to baseline: solution.cs restored; replays/streams/counters/build cleared."
+	@echo "Run the compile tool (or 'make build-solution') before testing."
+
+# Snapshot the current run into runs/<NAME>/ so it can be restored later.
+.PHONY: save
+save:
+	@test -n "$(NAME)" || { echo "usage: make save NAME=<run-name>"; exit 2; }
+	@dest="$(RUNS_DIR)/$(NAME)"; \
+	mkdir -p "$$dest"; \
+	cp $(SOLUTION) "$$dest/solution.cs"; \
+	rm -rf "$$dest/$(REPLAYS_DIR)"; \
+	[ -d $(REPLAYS_DIR) ] && cp -r $(REPLAYS_DIR) "$$dest/$(REPLAYS_DIR)" || true; \
+	for f in $(STREAMS) $(COUNTERS); do [ -f "$$f" ] && cp "$$f" "$$dest/" || true; done; \
+	{ echo "saved $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
+	  echo "counters: $$( [ -f $(COUNTERS) ] && cat $(COUNTERS) | tr -d '\n' || echo none )"; \
+	  echo "replays: $$( ls $$dest/$(REPLAYS_DIR) 2>/dev/null | wc -l | tr -d ' ' )"; } > "$$dest/meta.txt"; \
+	echo "Saved run '$(NAME)' -> $$dest"; cat "$$dest/meta.txt" | sed 's/^/  /'
+
+# Restore a saved run into the working tree (overwrites current solution/replays/
+# streams/counters). Clears build output so the restored solution.cs recompiles.
+.PHONY: restore
+restore:
+	@test -n "$(NAME)" || { echo "usage: make restore NAME=<run-name>"; exit 2; }
+	@src="$(RUNS_DIR)/$(NAME)"; test -d "$$src" || { echo "no saved run '$(NAME)' in $(RUNS_DIR)/"; exit 1; }; \
+	cp "$$src/solution.cs" $(SOLUTION); \
+	rm -rf $(REPLAYS_DIR) $(DOTNET_OUT); \
+	[ -d "$$src/$(REPLAYS_DIR)" ] && cp -r "$$src/$(REPLAYS_DIR)" $(REPLAYS_DIR) || true; \
+	for f in $(STREAMS) $(COUNTERS); do \
+	  if [ -f "$$src/$$f" ]; then cp "$$src/$$f" "./$$f"; else rm -f "./$$f"; fi; \
+	done; \
+	echo "Restored run '$(NAME)'. Run the compile tool (or 'make build-solution') before testing."
+
+.PHONY: list-runs
+list-runs:
+	@if [ -d $(RUNS_DIR) ] && [ -n "$$(ls -A $(RUNS_DIR) 2>/dev/null)" ]; then \
+	  for r in $(RUNS_DIR)/*/; do \
+	    printf '%s\n' "$$(basename "$$r")"; \
+	    sed 's/^/    /' "$$r/meta.txt" 2>/dev/null; \
+	  done; \
+	else echo "(no saved runs in $(RUNS_DIR)/)"; fi

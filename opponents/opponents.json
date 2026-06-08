@@ -1,0 +1,7 @@
+{
+  "opponents": {
+    "boss": "python3 config/Boss.py"
+  },
+  "testAvailable": ["boss", "self"],
+  "submitOpponent": "boss"
+}
