@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "challenge-mcp": {
+      "command": "node",
+      "args": ["/workspaces/Openrouter/challenge-mcp/server.js"],
+      "env": {
+        "CHALLENGE_MCP_TEST_LIMIT": "50",
+        "CHALLENGE_MCP_SUBMIT_LIMIT": "5"
+      }
+    }
+  }
+}
