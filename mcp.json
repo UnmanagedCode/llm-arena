@@ -2,7 +2,7 @@
   "mcpServers": {
     "challenge-mcp": {
       "command": "node",
-      "args": ["/workspaces/cc-projects/challenge-mcp/server.js"],
+      "args": ["../challenge-mcp/server.js"],
       "env": {
         "CHALLENGE_MCP_TEST_LIMIT": "50",
         "CHALLENGE_MCP_SUBMIT_LIMIT": "5"
