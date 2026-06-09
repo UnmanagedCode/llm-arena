@@ -44,9 +44,8 @@ the `test.*.txt` stream logs, and the `.counters.json` budget. Manage them via t
 ```sh
 make reset                 # recover the clean base: restore baseline/solution.cs,
                            #   clear replays / streams / counters / build output
-make save NAME=my-run      # snapshot into RUNS_DIR/my-run/
-make save NAME=my-run \
-     LOG=path/to/run.jsonl # snapshot + bundle transcript (copies .jsonl, renders .md)
+make save NAME=my-run      # snapshot into RUNS_DIR/my-run/ (auto-bundles transcript
+                           #   from .run-log if present)
 make restore NAME=my-run   # restore that run into the working tree
 make list-runs             # list saved runs (with timestamp, counters, replay count)
 ```
@@ -59,11 +58,10 @@ make list-runs             # list saved runs (with timestamp, counters, replay c
   `replays/`, the stream logs, the counters, and a `meta.txt`. `restore` overwrites the working
   copies and clears build output, so run the `compile` tool (or `make build-solution`) after.
   Override with `make save RUNS_DIR=... NAME=...` to use a different location.
-- **`LOG=<path>`** (optional): pass a Claude Code session `.jsonl` transcript to bundle it with
-  the snapshot. The file is copied as `transcript.jsonl` and rendered to human-readable
-  `transcript.md` (via `../challenge-claude/jsonl_to_md.py`). Both paths are noted in `meta.txt`.
-  If `LOG` is omitted, save behaves exactly as before. If the path doesn't exist a warning is
-  printed but the rest of the save succeeds.
+- **Auto-transcript bundling:** `make save NAME=x` auto-bundles the current run's transcript
+  (`transcript.jsonl` + rendered `transcript.md`) using the path recorded in `.run-log` by
+  challenge-claude's `make run`; no `LOG=` parameter needed. If `.run-log` is absent or points
+  to a nonexistent file, save succeeds silently with no transcript files.
 
 ### Call budgets
 
