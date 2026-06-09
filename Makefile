@@ -30,6 +30,8 @@ STREAMS     = test.stdin.txt test.stdout.txt test.stderr.txt
 COUNTERS    = .counters.json
 DOTNET_OUT  = solution/bin solution/obj
 NAME       ?=
+LOG        ?=
+JSONL_TO_MD = $(CURDIR)/../challenge-claude/jsonl_to_md.py
 
 .DEFAULT_GOAL := help
 
@@ -43,7 +45,9 @@ help:
 	@echo "  make replay REPLAY=replays/test-001.json [PORT=8888]"
 	@echo "                  - serve a saved replay at http://localhost:PORT/test.html"
 	@echo "  make reset      - restore the clean baseline solution.cs; clear run scratch"
-	@echo "  make save NAME=x   - snapshot the current run (solution + replays + streams)"
+	@echo "  make save NAME=x [LOG=path/to/transcript.jsonl]"
+	@echo "                  - snapshot the current run (solution + replays + streams)"
+	@echo "                    LOG= also copies the transcript and renders transcript.md"
 	@echo "  make restore NAME=x- restore a saved run"
 	@echo "  make list-runs  - list saved runs"
 
@@ -157,9 +161,20 @@ save:
 	rm -rf "$$dest/$(REPLAYS_DIR)"; \
 	[ -d $(REPLAYS_DIR) ] && cp -r $(REPLAYS_DIR) "$$dest/$(REPLAYS_DIR)" || true; \
 	for f in $(STREAMS) $(COUNTERS); do [ -f "$$f" ] && cp "$$f" "$$dest/" || true; done; \
+	if [ -n "$(LOG)" ]; then \
+	  if [ -f "$(LOG)" ]; then \
+	    cp "$(LOG)" "$$dest/transcript.jsonl"; \
+	    python3 "$(JSONL_TO_MD)" "$(LOG)" "$$dest/transcript.md" \
+	      || echo "WARNING: jsonl_to_md.py failed — transcript.md not generated"; \
+	  else \
+	    echo "WARNING: LOG path '$(LOG)' not found — skipping transcript"; \
+	  fi; \
+	fi; \
 	{ echo "saved $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
 	  echo "counters: $$( [ -f $(COUNTERS) ] && cat $(COUNTERS) | tr -d '\n' || echo none )"; \
-	  echo "replays: $$( ls $$dest/$(REPLAYS_DIR) 2>/dev/null | wc -l | tr -d ' ' )"; } > "$$dest/meta.txt"; \
+	  echo "replays: $$( ls $$dest/$(REPLAYS_DIR) 2>/dev/null | wc -l | tr -d ' ' )"; \
+	  if [ -n "$(LOG)" ] && [ -f "$(LOG)" ]; then echo "transcript: transcript.jsonl + transcript.md"; fi; \
+	} > "$$dest/meta.txt"; \
 	echo "Saved run '$(NAME)' -> $$dest"; cat "$$dest/meta.txt" | sed 's/^/  /'
 
 # Restore a saved run into the working tree (overwrites current solution/replays/
