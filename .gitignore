@@ -8,3 +8,4 @@ test.stderr.txt
 .counters.json
 replays/
 runs/
+solution/solution.cs
