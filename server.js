@@ -20,10 +20,11 @@ import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
-import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync } from 'fs'
+import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync, mkdtempSync, rmSync } from 'fs'
 import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
 import { dirname, join, resolve } from 'path'
+import { tmpdir } from 'os'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 const CHALLENGE = resolve(HERE, '..', 'challenge')
@@ -70,6 +71,39 @@ function envLimit(name, dflt) {
 const TEST_LIMIT = envLimit('CHALLENGE_MCP_TEST_LIMIT', 50)
 const SUBMIT_LIMIT = envLimit('CHALLENGE_MCP_SUBMIT_LIMIT', 5)
 
+// --- sandbox (Landlock + seccomp via runner/llbox.c) -----------------------
+// `bash` runs a caller script confined by Landlock (read-only FS) + a seccomp
+// network block. The launcher (bin/llbox) is interpreter-agnostic: any program
+// the script spawns (python3, node, grep, …) inherits both restrictions.
+const LLBOX = join(BIN_DIR, 'llbox')
+const LLBOX_SRC = join(HERE, 'runner', 'llbox.c')
+const SANDBOX_AS_KB = 2 * 1024 * 1024 // RLIMIT_AS ≈ 2 GiB (best-effort)
+const SANDBOX_OUT_TRUNC = 8000 // tail-truncate stdout/stderr in the response
+// Read-only paths always granted: the OS runtime (/usr covers the usr-merged
+// /bin,/lib,/lib64,/sbin), the loader/ssl/bash config files interpreters read at
+// startup, and the read-only /dev entropy/zero sinks. existsSync-gated at use, so
+// missing entries are simply skipped.
+const SANDBOX_BASE_PATHS = [
+  '/usr',
+  '/etc/ld.so.cache',
+  '/etc/ssl/openssl.cnf',
+  '/etc/alternatives',
+  '/etc/bash.bashrc',
+  '/dev/urandom',
+  '/dev/random',
+  '/dev/zero',
+]
+// Writable sinks (read+write): the harmless /dev null/full devices that shell
+// redirections (`>/dev/null`) require. NOT host data files — real files stay
+// read-only.
+const SANDBOX_RW_PATHS = ['/dev/null', '/dev/full']
+const BASH = '/bin/bash'
+const BASH_TIMEOUT_DEFAULT_MS = 30000
+const BASH_TIMEOUT_MAX_MS = 120000
+const BASH_LIMIT = envLimit('CHALLENGE_MCP_BASH_LIMIT', 0)
+let BASH_OK = false
+let BASH_PREFLIGHT_REASON = ''
+
 // Usage counts persist to disk so the budget survives server restarts.
 // Delete this file to reset the counters.
 const COUNTERS_FILE = join(HERE, '.counters.json')
@@ -108,9 +142,12 @@ function errText(s) {
 }
 
 // Run a command, capturing stdout/stderr. Resolves with {code, stdout, stderr, timedOut}.
+// opts.env overrides the child environment (default: inherit). opts.input, when
+// provided, is written to the child's stdin which is then closed (so a program
+// that reads stdin does not hang waiting for more).
 function run(cmd, args, opts = {}) {
   return new Promise((resolvePromise) => {
-    const child = spawn(cmd, args, { cwd: opts.cwd, env: process.env })
+    const child = spawn(cmd, args, { cwd: opts.cwd, env: opts.env ?? process.env })
     let stdout = ''
     let stderr = ''
     let timedOut = false
@@ -120,6 +157,10 @@ function run(cmd, args, opts = {}) {
         timedOut = true
         child.kill('SIGKILL')
       }, opts.timeoutMs)
+    }
+    if (opts.input !== undefined) {
+      child.stdin.on('error', () => {}) // ignore EPIPE if the child never reads
+      child.stdin.end(opts.input)
     }
     child.stdout.on('data', (d) => (stdout += d.toString()))
     child.stderr.on('data', (d) => (stderr += d.toString()))
@@ -485,6 +526,168 @@ async function toolSubmit({ seed } = {}) {
 }
 
 // ---------------------------------------------------------------------------
+// sandbox: llbox launcher + generic runSandboxed + the `bash` tool
+// ---------------------------------------------------------------------------
+
+// Build bin/llbox from runner/llbox.c if missing or stale (mirror of
+// ensureRunnerCompiled). Returns an error string, or null on success.
+async function ensureLlboxCompiled() {
+  if (existsSync(LLBOX) && !newer(LLBOX_SRC, LLBOX)) return null
+  if (!existsSync(LLBOX_SRC)) return `Sandbox launcher source missing: ${LLBOX_SRC}`
+  mkdirSync(BIN_DIR, { recursive: true })
+  const cc = process.env.CC || 'cc'
+  const r = await run(cc, ['-O2', '-Wall', '-o', LLBOX, LLBOX_SRC])
+  if (r.spawnError)
+    return `Cannot build the sandbox launcher: C compiler '${cc}' not found (install one, e.g. \`apt install build-essential\`).`
+  if (r.code !== 0) return `Failed to compile the sandbox launcher (${LLBOX_SRC}):\n${r.stdout}\n${r.stderr}`
+  return null
+}
+
+// Generic, command-agnostic sandbox runner. Confines `argv` with Landlock
+// (read-only access to `readablePaths` only) + a seccomp network block via
+// bin/llbox, applies best-effort resource limits (address space, CPU time, no
+// file writes) and a wall-clock timeout, then runs it through run(). Any program
+// `argv` spawns inherits the same restrictions. `stdin` is fed to the process
+// then closed. Returns { ok:false, setupError } if the launcher can't be built,
+// else { ok:true, code, stdout, stderr, timedOut }.
+async function runSandboxed({ argv, readablePaths = [], writablePaths = [], stdin = '', timeoutMs = BASH_TIMEOUT_DEFAULT_MS }) {
+  const built = await ensureLlboxCompiled()
+  if (built) return { ok: false, setupError: built }
+
+  const specs = []
+  for (const p of readablePaths) {
+    if (!existsSync(p)) continue
+    specs.push((statSync(p).isDirectory() ? 'DIR:' : 'FILE:') + p)
+  }
+  for (const p of writablePaths) {
+    if (existsSync(p)) specs.push('RW:' + p)
+  }
+  const llboxArgs = [...specs, '--', ...argv]
+
+  // ulimit guards (best-effort; ignore failures). CPU cap tracks the wall clock.
+  const cpuSecs = Math.ceil(timeoutMs / 1000) + 1
+  const ulimits = `ulimit -v ${SANDBOX_AS_KB} 2>/dev/null; ulimit -t ${cpuSecs} 2>/dev/null; ulimit -f 0 2>/dev/null;`
+  // Minimal env — don't leak the server's environment (budget config etc.) into
+  // the sandboxed program. PATH covers /usr/bin (+ usr-merged /bin) and node.
+  const env = { PATH: '/usr/bin:/usr/local/bin', HOME: '/tmp', LANG: 'C.UTF-8', PYTHONDONTWRITEBYTECODE: '1' }
+
+  const r = await run(BASH, ['-c', `${ulimits} exec "$@"`, 'sandbox', LLBOX, ...llboxArgs], {
+    timeoutMs,
+    input: stdin,
+    env,
+  })
+  return { ok: true, ...r }
+}
+
+// The read-only paths the `bash` sandbox grants: the OS runtime base plus the
+// project files `read` exposes that currently exist (the stream files appear
+// only after a `test` run — same existsSync gating as toolRead).
+function bashReadablePaths() {
+  return [...SANDBOX_BASE_PATHS, ...FILE_NAMES.map((n) => FILES[n]).filter((p) => existsSync(p))]
+}
+
+function truncTail(s) {
+  s = s || ''
+  return s.length > SANDBOX_OUT_TRUNC
+    ? `…(truncated to last ${SANDBOX_OUT_TRUNC} chars)\n` + s.slice(-SANDBOX_OUT_TRUNC)
+    : s
+}
+
+async function toolBash({ command, timeout } = {}) {
+  if (!BASH_OK)
+    return errText(`The \`bash\` sandbox is unavailable on this host (preflight failed: ${BASH_PREFLIGHT_REASON}).`)
+  if (typeof command !== 'string' || command === '') return errText('bash requires a non-empty "command" string.')
+  if (BASH_LIMIT > 0 && usedCount('bash') >= BASH_LIMIT)
+    return errText(`bash limit reached: ${usedCount('bash')}/${BASH_LIMIT} used. (Reset by deleting ${COUNTERS_FILE}.)`)
+
+  let timeoutMs = BASH_TIMEOUT_DEFAULT_MS
+  if (Number.isFinite(timeout) && timeout > 0) timeoutMs = Math.min(Math.floor(timeout), BASH_TIMEOUT_MAX_MS)
+
+  const res = await runSandboxed({
+    argv: [BASH, '-c', command],
+    readablePaths: bashReadablePaths(),
+    writablePaths: SANDBOX_RW_PATHS,
+    timeoutMs,
+  })
+  if (!res.ok) return errText(res.setupError)
+  if (BASH_LIMIT > 0) bumpCount('bash')
+
+  const lines = []
+  if (res.timedOut) lines.push(`Timed out after ${timeoutMs}ms (process killed).`)
+  lines.push(`exit code: ${res.code}`)
+  lines.push('', '--- stdout ---', truncTail(res.stdout).trimEnd() || '(empty)')
+  lines.push('', '--- stderr ---', truncTail(res.stderr).trimEnd() || '(empty)')
+  if (BASH_LIMIT > 0) lines.push('', remainingText('bash', BASH_LIMIT))
+  return text(lines.join('\n'))
+}
+
+// Startup preflight: exercise the REAL sandbox path and assert every guarantee
+// holds before advertising `bash`. Sets BASH_OK / BASH_PREFLIGHT_REASON.
+async function preflightBash() {
+  const built = await ensureLlboxCompiled()
+  if (built) {
+    BASH_PREFLIGHT_REASON = built
+    return false
+  }
+  const dir = mkdtempSync(join(tmpdir(), 'mcp-bash-preflight-'))
+  const allowed = join(dir, 'allowed.txt')
+  try {
+    writeFileSync(allowed, 'SENTINEL-OK\n')
+    const A = JSON.stringify(allowed) // safely-quoted path literal for the script
+    const check = [
+      'ok=1',
+      `A=${A}`,
+      'grep -q SENTINEL-OK "$A" || { ok=0; echo "read-allowed FAIL"; }',
+      "python3 -c 'print(1)' >/dev/null 2>&1 || { ok=0; echo 'spawn-python FAIL'; }",
+      'printf x | grep -q x || { ok=0; echo "spawn-grep FAIL"; }',
+      "node -e 'process.exit(0)' >/dev/null 2>&1 || { ok=0; echo 'spawn-node FAIL'; }",
+      "if python3 -c 'import socket; socket.create_connection((\"1.1.1.1\",53),2)' 2>/dev/null; then ok=0; echo 'NET LEAK'; fi",
+      // io_uring_setup (425) must be denied (EPERM, errno 1) — else io_uring is an alternate network path.
+      "if python3 -c 'import ctypes,sys; l=ctypes.CDLL(None,use_errno=True); r=l.syscall(425,1,0); sys.exit(0 if (r==-1 and ctypes.get_errno()==1) else 1)'; then :; else ok=0; echo 'IO_URING NOT DENIED'; fi",
+      'if cat /etc/shadow >/dev/null 2>&1; then ok=0; echo "SHADOW LEAK"; fi',
+      'if ls /home >/dev/null 2>&1; then ok=0; echo "HOME LEAK"; fi',
+      'if (printf x > "$A") 2>/dev/null; then ok=0; echo "WRITE LEAK"; fi',
+      '[ "$ok" = 1 ] && echo PREFLIGHT_OK || echo PREFLIGHT_FAIL',
+    ].join('\n')
+    const res = await runSandboxed({
+      argv: [BASH, '-c', check],
+      readablePaths: [...SANDBOX_BASE_PATHS, allowed],
+      writablePaths: SANDBOX_RW_PATHS,
+      timeoutMs: 20000,
+    })
+    if (!res.ok) {
+      BASH_PREFLIGHT_REASON = res.setupError
+      return false
+    }
+    if (res.code === 0 && res.stdout.includes('PREFLIGHT_OK')) return true
+    BASH_PREFLIGHT_REASON = `assertions failed (exit ${res.code}): ${(res.stdout + res.stderr).trim().slice(-400)}`
+    return false
+  } finally {
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch {}
+  }
+}
+
+const BASH_TOOL = {
+  name: 'bash',
+  description:
+    'Run a bash command in a locked-down sandbox (Landlock + seccomp): NO network, and a read-only filesystem limited to the OS runtime plus exactly the project files `read` exposes (solution.cs, test.stdin.txt, test.stdout.txt, test.stderr.txt — the stream files appear only after a `test` run). The command may spawn python3, node, grep, awk, coreutils, etc.; every child inherits the same no-network, read-only restrictions. Writes are denied everywhere. Returns stdout, stderr, exit code, and a timed-out flag.' +
+    (BASH_LIMIT > 0 ? ` Limited to ${BASH_LIMIT} call(s) (CHALLENGE_MCP_BASH_LIMIT).` : ''),
+  inputSchema: {
+    type: 'object',
+    properties: {
+      command: { type: 'string', description: 'the bash command/script to run (executed via bash -c)' },
+      timeout: {
+        type: 'number',
+        description: `wall-clock timeout in milliseconds (default ${BASH_TIMEOUT_DEFAULT_MS}, max ${BASH_TIMEOUT_MAX_MS})`,
+      },
+    },
+    required: ['command'],
+  },
+}
+
+// ---------------------------------------------------------------------------
 // MCP wiring
 // ---------------------------------------------------------------------------
 
@@ -615,6 +818,8 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
         return await toolTest(args)
       case 'submit':
         return await toolSubmit(args)
+      case 'bash':
+        return await toolBash(args)
       default:
         return errText(`Unknown tool: ${name}`)
     }
@@ -622,6 +827,19 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
     return errText(`${name} failed: ${e && e.stack ? e.stack : e}`)
   }
 })
+
+// Gate the `bash` sandbox tool on a startup self-test that proves its isolation
+// guarantees actually hold on this host. Only advertise it if the preflight
+// passes; log to stderr (stdout is the MCP transport).
+BASH_OK = await preflightBash()
+if (BASH_OK) {
+  TOOLS.push(BASH_TOOL)
+  console.error('[challenge-mcp] bash sandbox preflight passed; `bash` tool enabled.')
+} else {
+  console.error(
+    `[challenge-mcp] bash sandbox preflight FAILED; \`bash\` tool disabled. Reason: ${BASH_PREFLIGHT_REASON}`
+  )
+}
 
 const transport = new StdioServerTransport()
 await mcp.connect(transport)
