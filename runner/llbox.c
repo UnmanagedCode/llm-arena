@@ -7,7 +7,7 @@
 // decides via argv.
 //
 // Usage:
-//   llbox [DIR:/path ...] [FILE:/path ...] -- <cmd> [args...]
+//   llbox [DIR:/path ...] [FILE:/path ...] [RWDIR:/path ...] -- <cmd> [args...]
 //
 //   DIR:<p>   grant read + list + execute beneath directory <p> (read-only).
 //             Use for the interpreter + its libraries, e.g. DIR:/usr.
@@ -16,6 +16,9 @@
 //   RW:<p>    grant read + write + truncate of the single file <p>. Intended
 //             ONLY for the harmless /dev sinks (/dev/null, /dev/full) that shell
 //             redirections need — not for host data files.
+//   RWDIR:<p> grant read + list + execute + write + make/remove files and
+//             subdirs beneath directory <p> (fully writable scratch tree).
+//             Use for a per-call tmp workdir the sandboxed command may write.
 //   --        separates the path specs from the command to exec.
 //
 // Guarantees once exec'd:
@@ -72,6 +75,11 @@
 #define FS_DIR_READ  (LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR | LANDLOCK_ACCESS_FS_EXECUTE)
 #define FS_FILE_READ (LANDLOCK_ACCESS_FS_READ_FILE)
 #define FS_FILE_RW   (LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_WRITE_FILE | LANDLOCK_ACCESS_FS_TRUNCATE)
+#define FS_DIR_RW    (LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR | \
+                      LANDLOCK_ACCESS_FS_EXECUTE | LANDLOCK_ACCESS_FS_WRITE_FILE | \
+                      LANDLOCK_ACCESS_FS_TRUNCATE | LANDLOCK_ACCESS_FS_MAKE_REG | \
+                      LANDLOCK_ACCESS_FS_REMOVE_FILE | LANDLOCK_ACCESS_FS_MAKE_DIR | \
+                      LANDLOCK_ACCESS_FS_REMOVE_DIR)
 
 static unsigned long long g_handled; // FS rights this kernel/ABI restricts
 
@@ -144,10 +152,11 @@ int main(int argc, char **argv) {
   for (int i = 1; i < argc; i++) {
     char *spec = argv[i];
     if (strcmp(spec, "--") == 0) { cmdstart = i + 1; break; }
-    if (strncmp(spec, "DIR:", 4) == 0) { if (add_path(rs, spec + 4, FS_DIR_READ)) _exit(2); }
+    if (strncmp(spec, "RWDIR:", 6) == 0) { if (add_path(rs, spec + 6, FS_DIR_RW)) _exit(2); }
+    else if (strncmp(spec, "DIR:", 4) == 0) { if (add_path(rs, spec + 4, FS_DIR_READ)) _exit(2); }
     else if (strncmp(spec, "FILE:", 5) == 0) { if (add_path(rs, spec + 5, FS_FILE_READ)) _exit(2); }
     else if (strncmp(spec, "RW:", 3) == 0) { if (add_path(rs, spec + 3, FS_FILE_RW)) _exit(2); }
-    else { fprintf(stderr, "llbox: bad spec '%s' (want DIR:/p, FILE:/p, RW:/p, or --)\n", spec); _exit(2); }
+    else { fprintf(stderr, "llbox: bad spec '%s' (want RWDIR:/p, DIR:/p, FILE:/p, RW:/p, or --)\n", spec); _exit(2); }
   }
   if (cmdstart < 0 || cmdstart >= argc) { fprintf(stderr, "llbox: no command after --\n"); _exit(2); }
 
