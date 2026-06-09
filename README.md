@@ -27,8 +27,8 @@ visually. The `test`/`submit` response prints the path and the command to watch 
 To replay one in the web UI:
 
 ```sh
-make -C challenge-mcp replay REPLAY=replays/test-001.json   # add PORT=8899 to change port
-# then open http://localhost:8888/test.html
+make -C challenge-mcp replay REPLAY=replays/test-001.json  # PORT=8888 default; add PORT=NNNN to change
+# then open http://localhost:8888/test.html  (or :NNNN if you overrode the port)
 ```
 
 This runs [`runner/ReplayServer.java`](runner/ReplayServer.java), which serves the saved replay through the engine's
@@ -43,7 +43,7 @@ the `test.*.txt` stream logs, and the `.counters.json` budget. Manage them via t
 ```sh
 make reset                 # recover the clean base: restore baseline/solution.cs,
                            #   clear replays / streams / counters / build output
-make save NAME=my-run      # snapshot the current run into runs/my-run/
+make save NAME=my-run      # snapshot into RUNS_DIR/my-run/
 make restore NAME=my-run   # restore that run into the working tree
 make list-runs             # list saved runs (with timestamp, counters, replay count)
 ```
@@ -111,6 +111,7 @@ refreshes the enum/defaults advertised in the tool schemas.
 cd challenge-mcp
 make bootstrap   # installs the .NET SDK and builds the challenge engine
 make build       # npm install + compiles the launcher + builds the solution
+make setup       # shortcut: bootstrap + build in one step
 make verify      # confirms dotnet / java / node are present
 ```
 
