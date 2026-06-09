@@ -10,6 +10,7 @@ MCP tools, with the entire session logged.
 cd challenge-claude
 make run                 # default model sonnet
 make run MODEL=opus      # stronger model
+make prompt              # (re)build start-prompt.md without running
 ```
 
 A single `make run` works **directly** on `../challenge-mcp` (mutates its `solution.cs`).
@@ -49,10 +50,11 @@ use (its `RUNS_DIR` points here), so there is a single source of truth for saved
 - Assembles the start prompt from [`prompt-header.md`](prompt-header.md) (the mission/instructions) + the
   game spec [`prompt.v4.md`](prompt.v4.md) into `start-prompt.md`, and feeds it to Claude on stdin.
 - Loads only the `challenge-mcp` server via [`mcp.json`](mcp.json) with `--strict-mcp-config`.
-- Limits built-in tools to **`ToolSearch`** only (`--tools "ToolSearch"`). The challenge-mcp
-  tools are *deferred*, so `ToolSearch` is required to load them — but no other built-in
-  (Bash, Write, Edit, Read, …) is available. The net callable tool set is exactly
-  `ToolSearch` + `read/rgrep/write/edit/compile/test/submit`.
+- Limits built-in tools to **`ToolSearch`** only (`--tools "ToolSearch"`) and sets an
+  explicit allowlist (`--allowedTools ToolSearch mcp__challenge-mcp__read … mcp__challenge-mcp__submit`).
+  The challenge-mcp tools are *deferred*, so `ToolSearch` is required to load them — but no
+  other built-in (Bash, Write, Edit, Read, …) is available. The net callable tool set is
+  exactly `ToolSearch` + `read/rgrep/write/edit/compile/test/submit`.
 - Runs with `--output-format stream-json --verbose` and `--permission-mode bypassPermissions`
   (safe here, since the only available tools are ToolSearch + the sandboxed MCP tools).
 
@@ -62,6 +64,7 @@ use (its `RUNS_DIR` points here), so there is a single source of truth for saved
 |-----|---------|---------|
 | `MODEL` | `sonnet` | `--model` (e.g. `opus`) |
 | `MAX_BUDGET` | `10` | `--max-budget-usd` circuit-breaker; set empty to disable |
+| `RUNS` | `opus sonnet` | space-separated `<tag=model\|model>` list for `make parallel` |
 | `EXTRA_FLAGS` | – | extra claude flags, e.g. `--include-partial-messages` |
 | `CLAUDE` | auto | path to the `claude` binary (auto-detects PATH or the VS Code extension) |
 
@@ -70,3 +73,10 @@ use (its `RUNS_DIR` points here), so there is a single source of truth for saved
 - The `test`/`submit` tools enforce their own call budgets (configured in `mcp.json`), so
   Claude cannot run unlimited games. `MAX_BUDGET` additionally caps total API spend.
 - Inspecting a run: `cat logs/run-<ts>.jsonl | jq -c 'select(.type=="assistant") | .message.content[] | select(.type=="tool_use") | {name, input}'`.
+- Reading a transcript as Markdown: [`jsonl_to_md.py`](jsonl_to_md.py) converts any `.jsonl`
+  log into a human-readable `.md` file:
+  ```sh
+  python3 jsonl_to_md.py logs/run-<ts>.jsonl            # writes logs/run-<ts>.md
+  python3 jsonl_to_md.py logs/*.jsonl                   # batch convert all logs
+  python3 jsonl_to_md.py logs/run-<ts>.jsonl out.md     # explicit output path
+  ```
