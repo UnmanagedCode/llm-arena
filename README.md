@@ -47,7 +47,7 @@ use (its `RUNS_DIR` points here), so there is a single source of truth for saved
 ## What it does
 
 - Assembles the start prompt from [`prompt-header.md`](prompt-header.md) (the mission/instructions) + the
-  game spec [`../prompt.v4.md`](../prompt.v4.md) into `start-prompt.md`, and feeds it to Claude on stdin.
+  game spec [`prompt.v4.md`](prompt.v4.md) into `start-prompt.md`, and feeds it to Claude on stdin.
 - Loads only the `challenge-mcp` server via [`mcp.json`](mcp.json) with `--strict-mcp-config`.
 - Limits built-in tools to **`ToolSearch`** only (`--tools "ToolSearch"`). The challenge-mcp
   tools are *deferred*, so `ToolSearch` is required to load them — but no other built-in

@@ -22,7 +22,7 @@ EXTRA_FLAGS ?=
 
 MCP_CONFIG   = ./mcp.json
 HEADER       = prompt-header.md
-SPEC         = ../prompt.v4.md
+SPEC         = prompt.v4.md
 PROMPT       = start-prompt.md
 LOG_DIR      = logs
 RUNS_DIR     = runs
