@@ -15,6 +15,7 @@ compile, and play the bot against opponents without leaving the conversation.
 | `compile` | `dotnet build -c Release` the solution; returns C# diagnostics on failure. |
 | `test` | Play a headless game of the compiled solution vs an opponent. Returns scores, winner, line counts of the captured stream files (not inlined), and remaining test calls. Params: `opponent?`, `seed?`. Budget-limited. |
 | `submit` | Like `test` but with no opponent choice (always the default opponent) and a separate, smaller budget — for scored attempts. Returns the same info plus remaining submissions. Params: `seed?`. Budget-limited. |
+| `bash` | Run a bash command in a **Landlock + seccomp sandbox**: no network, read-only filesystem limited to the OS runtime + the same project files `read` exposes. May spawn `python3`/`node`/`grep`/etc. (children inherit the restrictions). Params: `command` (required), `timeout?` (ms). Returns stdout/stderr/exit code/timed-out flag. Only advertised if the startup self-test passes. |
 
 ### Replays
 
@@ -105,12 +106,40 @@ All opponent configuration lives in [`opponents/opponents.json`](opponents/oppon
 Changes take effect on the next `test`/`submit` call (no restart needed); a restart only
 refreshes the enum/defaults advertised in the tool schemas.
 
+### `bash` sandbox
+
+The `bash` tool runs a caller-supplied command under an **unprivileged, namespace-free** sandbox —
+no Docker `--privileged`, no `sudo`, no kernel sysctl changes:
+
+- **Mechanism:** the Landlock LSM (filesystem) + a seccomp-bpf filter (network), applied by the
+  interpreter-agnostic launcher [`runner/llbox.c`](runner/llbox.c) → `bin/llbox`. `llbox` takes a set
+  of allowed paths + a command, applies the restrictions, then `exec`s the command; whatever it
+  spawns (`python3`, `node`, `grep`, awk, coreutils, …) **inherits** both restrictions. Built by
+  `make build` (and rebuilt on demand by the server if the `.c` is newer) via `$(CC)` — needs a C
+  compiler (`apt install build-essential`).
+- **No network:** seccomp returns `EPERM` for `socket/connect/bind/sendto/sendmsg` — TCP, UDP, raw,
+  unix, and bash `/dev/tcp` are all blocked.
+- **Filesystem (read-only):** only `/usr` (interpreters + libs; covers usr-merged `/bin`,`/lib`,…),
+  a few loader/ssl/bash config files, the read-only `/dev` entropy/zero devices, and **exactly the
+  project files `read` exposes** (`solution.cs` + the `test.*.txt` streams that exist) are visible.
+  Everything else — `/etc/shadow`, `/home`, ssh keys, the rest of the repo — is denied. The only
+  writable paths are the harmless `/dev/null` / `/dev/full` sinks; all real files are read-only.
+- **Resource caps:** `ulimit` on address space (≈2 GiB), CPU time, and file size (0), plus a
+  wall-clock `timeout` (param, ms; default 30000, cap 120000) enforced by SIGKILL.
+- **Startup preflight gates the tool:** before serving, the server runs a canned script through the
+  *exact* sandbox path and asserts the guarantees hold (allowed file readable; `python3`/`grep`/`node`
+  spawn; a spawned child's network attempt denied; `/etc/shadow` and `/home` denied; writes denied).
+  `bash` is advertised **only if the preflight passes** — otherwise it is omitted and the reason is
+  logged to stderr.
+- **Budget:** optional `CHALLENGE_MCP_BASH_LIMIT` in `.mcp.json` env (non-positive / unset =
+  unlimited), using the same `.counters.json` mechanism as `test`/`submit`.
+
 ## Setup
 
 ```sh
 cd challenge-mcp
 make bootstrap   # installs the .NET SDK and builds the challenge engine
-make build       # npm install + compiles the launcher + builds the solution
+make build       # npm install + compiles the launcher + bin/llbox + builds the solution
 make setup       # shortcut: bootstrap + build in one step
 make verify      # confirms dotnet / java / node are present
 ```

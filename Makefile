@@ -83,7 +83,7 @@ build-challenge:
 
 # --- build -----------------------------------------------------------------
 .PHONY: build
-build: npm-install build-runner build-solution
+build: npm-install build-runner build-llbox build-solution
 	@echo "Build complete."
 
 .PHONY: npm-install
@@ -96,6 +96,15 @@ build-runner:
 	@mkdir -p $(BIN_DIR)
 	javac -cp "$(CHALLENGE)/target/classes:$(CHALLENGE)/target/test-classes:$$(cat $(DEPS_CP))" \
 		-d $(BIN_DIR) runner/SolutionRunner.java runner/ReplayServer.java
+
+# Compile the Landlock+seccomp sandbox launcher used by the `python` tool. It is
+# interpreter-agnostic (sandboxes whatever command it execs). server.js also
+# rebuilds it on demand if the source is newer, so this target is mainly for the
+# one-shot `make build`.
+.PHONY: build-llbox
+build-llbox:
+	@mkdir -p $(BIN_DIR)
+	$(CC) -O2 -Wall -o $(BIN_DIR)/llbox runner/llbox.c
 
 .PHONY: build-solution
 build-solution:
