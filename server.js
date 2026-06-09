@@ -462,7 +462,7 @@ async function runGame({ opp, seed, replayPath }) {
   lines.push(`Scores — Solution: ${sol ?? '?'}, ${opp.name}: ${oppScore ?? '?'}`)
   lines.push(`Winner: ${result.winner ?? 'unknown'}`)
   if (result.failCause) lines.push(`failCause: ${result.failCause}`)
-  lines.push('', "Solution's captured streams — inspect with read/rgrep (by file name), or the bash tool (files are in your working directory by name; stream files are read-only snapshots, edits discarded):")
+  lines.push('', "Solution's captured streams (use read/rgrep/bash with these file names):")
   lines.push(fileLine('test.stdin.txt'))
   lines.push(fileLine('test.stdout.txt'))
   lines.push(fileLine('test.stderr.txt'))
@@ -711,7 +711,7 @@ async function preflightBash() {
 const BASH_TOOL = {
   name: 'bash',
   description:
-    'Run a bash command in a locked-down sandbox (Landlock + seccomp): NO network. Per call, a fresh tmp working directory is created and the current project files (solution.cs, test.stdin.txt/stdout/stderr — whichever exist) are copied in under their short names; the command runs with that directory as cwd, so `ls` lists them and `cat solution.cs`/`grep … test.stdin.txt`/`python3`/`node` all work without absolute paths. The working directory is writable (scratch files OK); writes outside it are denied. solution.cs is write-through: if the run edits it (and the run does NOT time out), the change is copied back to the real file — same effect as the write/edit tools. The stream files (test.*.txt) are read-only snapshots; edits are discarded. Every spawned child inherits the same restrictions. Returns stdout, stderr, exit code, timed-out flag, and a note if solution.cs was updated.' +
+    'Run a bash command in a locked-down sandbox (Landlock + seccomp): NO network. Per call, a fresh tmp working directory is created and the current project files (solution.cs, test.stdin.txt/stdout/stderr — whichever exist) are copied in under their short names; the command runs with that directory as cwd. Use cat, grep, awk, sed, python3, node, or any coreutils on the files by name — e.g. `grep "Exception" test.stderr.txt`, `awk … test.stdin.txt`, `python3 -c "…" test.stdout.txt`, `sed … solution.cs`. The working directory is writable (scratch files OK); writes outside it are denied. solution.cs is write-through: if the run edits it (and does NOT time out), the change is copied back to the real file — same effect as the write/edit tools. The stream files (test.*.txt) are read-only snapshots; edits to them are discarded. Every spawned child inherits the same restrictions. Returns stdout, stderr, exit code, timed-out flag, and a note if solution.cs was updated.' +
     (BASH_LIMIT > 0 ? ` Limited to ${BASH_LIMIT} call(s) (CHALLENGE_MCP_BASH_LIMIT).` : ''),
   inputSchema: {
     type: 'object',
