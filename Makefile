@@ -20,9 +20,11 @@ PORT           ?= 8888
 REPLAY         ?=
 
 # Run state: the working bot, its pristine baseline, and saved-run snapshots.
+# Saved runs live in ONE central store (shared with challenge-claude's parallel
+# flow); override RUNS_DIR to point elsewhere.
 SOLUTION    = solution/solution.cs
 BASELINE    = baseline/solution.cs
-RUNS_DIR    = runs
+RUNS_DIR   ?= ../challenge-claude/runs
 REPLAYS_DIR = replays
 STREAMS     = test.stdin.txt test.stdout.txt test.stderr.txt
 COUNTERS    = .counters.json

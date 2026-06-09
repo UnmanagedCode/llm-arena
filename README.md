@@ -51,9 +51,11 @@ make list-runs             # list saved runs (with timestamp, counters, replay c
 - The pristine starting point is checked in at [`baseline/solution.cs`](baseline/solution.cs); `make reset` copies it
   over the working `solution.cs`. (It lives outside `solution/` so the `.csproj` never tries
   to compile two `Main`s.)
-- Snapshots live under `runs/<name>/` (gitignored) and capture `solution.cs`, `replays/`, the
-  stream logs, the counters, and a `meta.txt`. `restore` overwrites the working copies and
-  clears build output, so run the `compile` tool (or `make build-solution`) afterward.
+- Snapshots live in the **shared central store** `RUNS_DIR` (default `../challenge-claude/runs/`,
+  the same place the parallel-run flow archives to). Each `runs/<name>/` captures `solution.cs`,
+  `replays/`, the stream logs, the counters, and a `meta.txt`. `restore` overwrites the working
+  copies and clears build output, so run the `compile` tool (or `make build-solution`) after.
+  Override with `make save RUNS_DIR=... NAME=...` to use a different location.
 
 ### Call budgets
 
