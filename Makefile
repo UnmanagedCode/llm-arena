@@ -35,7 +35,7 @@ RUNS        ?= opus sonnet     # space-separated list of <tag=model|model> for `
 ALLOWED_TOOLS = ToolSearch \
 	mcp__challenge-mcp__read mcp__challenge-mcp__rgrep mcp__challenge-mcp__write \
 	mcp__challenge-mcp__edit mcp__challenge-mcp__compile mcp__challenge-mcp__test \
-	mcp__challenge-mcp__submit
+	mcp__challenge-mcp__submit mcp__challenge-mcp__bash
 
 BUDGET_FLAG = $(if $(strip $(MAX_BUDGET)),--max-budget-usd $(MAX_BUDGET),)
 
