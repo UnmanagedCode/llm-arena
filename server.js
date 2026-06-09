@@ -462,7 +462,7 @@ async function runGame({ opp, seed, replayPath }) {
   lines.push(`Scores — Solution: ${sol ?? '?'}, ${opp.name}: ${oppScore ?? '?'}`)
   lines.push(`Winner: ${result.winner ?? 'unknown'}`)
   if (result.failCause) lines.push(`failCause: ${result.failCause}`)
-  lines.push('', "Solution's captured streams — inspect with read/rgrep (by file name), or with the bash tool (the same files are in your working directory, so grep/awk/python3/node etc. work on them by name):")
+  lines.push('', "Solution's captured streams — inspect with read/rgrep (by file name), or the bash tool (files are in your working directory by name; stream files are read-only snapshots, edits discarded):")
   lines.push(fileLine('test.stdin.txt'))
   lines.push(fileLine('test.stdout.txt'))
   lines.push(fileLine('test.stderr.txt'))
@@ -621,11 +621,28 @@ async function toolBash({ command, timeout } = {}) {
     if (!res.ok) return errText(res.setupError)
     if (BASH_LIMIT > 0) bumpCount('bash')
 
+    // Write-through for solution.cs: if the run completed (not killed) and the
+    // workdir copy exists and differs from the real file, persist the change.
+    // test.*.txt are captured outputs — edits to their copies are discarded.
+    let solutionUpdated = false
+    if (!res.timedOut) {
+      const copy = join(workdir, 'solution.cs')
+      if (existsSync(copy)) {
+        const copyBuf = readFileSync(copy)
+        const realBuf = existsSync(SOLUTION_CS) ? readFileSync(SOLUTION_CS) : Buffer.alloc(0)
+        if (!copyBuf.equals(realBuf)) {
+          writeFileSync(SOLUTION_CS, copyBuf)
+          solutionUpdated = true
+        }
+      }
+    }
+
     const lines = []
     if (res.timedOut) lines.push(`Timed out after ${timeoutMs}ms (process killed).`)
     lines.push(`exit code: ${res.code}`)
     lines.push('', '--- stdout ---', truncTail(res.stdout).trimEnd() || '(empty)')
     lines.push('', '--- stderr ---', truncTail(res.stderr).trimEnd() || '(empty)')
+    if (solutionUpdated) lines.push('', '(solution.cs updated by this run)')
     if (BASH_LIMIT > 0) lines.push('', remainingText('bash', BASH_LIMIT))
     return text(lines.join('\n'))
   } finally {
@@ -694,7 +711,7 @@ async function preflightBash() {
 const BASH_TOOL = {
   name: 'bash',
   description:
-    'Run a bash command in a locked-down sandbox (Landlock + seccomp): NO network. Per call, a fresh tmp working directory is created and the current project files (solution.cs, test.stdin.txt/stdout/stderr — whichever exist) are copied in under their short names; the command runs with that directory as cwd, so `ls` lists them and `cat solution.cs`/`grep … test.stdin.txt`/`python3`/`node` all work without absolute paths. The working directory is writable (scratch files OK); writes outside it and outside the OS runtime are denied. Every spawned child (python3, node, grep, awk, …) inherits the same restrictions. Returns stdout, stderr, exit code, and a timed-out flag.' +
+    'Run a bash command in a locked-down sandbox (Landlock + seccomp): NO network. Per call, a fresh tmp working directory is created and the current project files (solution.cs, test.stdin.txt/stdout/stderr — whichever exist) are copied in under their short names; the command runs with that directory as cwd, so `ls` lists them and `cat solution.cs`/`grep … test.stdin.txt`/`python3`/`node` all work without absolute paths. The working directory is writable (scratch files OK); writes outside it are denied. solution.cs is write-through: if the run edits it (and the run does NOT time out), the change is copied back to the real file — same effect as the write/edit tools. The stream files (test.*.txt) are read-only snapshots; edits are discarded. Every spawned child inherits the same restrictions. Returns stdout, stderr, exit code, timed-out flag, and a note if solution.cs was updated.' +
     (BASH_LIMIT > 0 ? ` Limited to ${BASH_LIMIT} call(s) (CHALLENGE_MCP_BASH_LIMIT).` : ''),
   inputSchema: {
     type: 'object',

@@ -15,7 +15,7 @@ compile, and play the bot against opponents without leaving the conversation.
 | `compile` | `dotnet build -c Release` the solution; returns C# diagnostics on failure. |
 | `test` | Play a headless game of the compiled solution vs an opponent. Returns scores, winner, line counts of the captured stream files (not inlined), and remaining test calls. Params: `opponent?`, `seed?`. Budget-limited. |
 | `submit` | Like `test` but with no opponent choice (always the default opponent) and a separate, smaller budget — for scored attempts. Returns the same info plus remaining submissions. Params: `seed?`. Budget-limited. |
-| `bash` | Run a bash command in a **Landlock + seccomp sandbox**: no network. Per call, a fresh tmp working directory is created, current project files are copied in by short name, and the command runs there as cwd (writable scratch). Writes outside the workdir are denied. May spawn `python3`/`node`/`grep`/etc. Params: `command` (required), `timeout?` (ms). Returns stdout/stderr/exit code/timed-out flag. Only advertised if the startup self-test passes. |
+| `bash` | Run a bash command in a **Landlock + seccomp sandbox**: no network. Per call, a fresh tmp working directory is created, current project files are copied in by short name, and the command runs there as cwd (writable scratch). `solution.cs` is write-through (edits persist); stream files are read-only snapshots (edits discarded). Writes outside the workdir are denied. May spawn `python3`/`node`/`grep`/etc. Params: `command` (required), `timeout?` (ms). Returns stdout/stderr/exit code/timed-out flag. Only advertised if the startup self-test passes. |
 
 ### Replays
 
@@ -125,8 +125,11 @@ no Docker `--privileged`, no `sudo`, no kernel sysctl changes:
   command runs with this directory as cwd and `HOME`. Inside the sandbox, `ls` lists the files by
   name and `cat solution.cs` / `grep … test.stdin.txt` / `python3 myscript.py` all work relative to
   cwd — no absolute paths needed. The workdir is **writable** (scratch files OK; max ~25 MB per
-  file). The real project files are never exposed and are physically untouched; the copies are
-  deleted in a `finally` block when the call returns.
+  file). After the run, `solution.cs` is **write-through**: if the run edited it and did not time
+  out, the change is copied back to the real file (same effect as the `write`/`edit` tools) and the
+  response notes `(solution.cs updated by this run)`. The stream files (`test.*.txt`) are read-only
+  snapshots — edits to their copies are silently discarded. The workdir is deleted in a `finally`
+  block when the call returns.
 - **Filesystem outside the workdir:** only `/usr` (interpreters + libs), a few loader/ssl/bash
   config files, and the read-only `/dev` entropy/zero devices are accessible. The only writable
   device-paths are `/dev/null` / `/dev/full`. Everything else — `/etc/shadow`, `/home`, ssh keys,
