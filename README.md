@@ -17,6 +17,11 @@ A single `make run` works **directly** on `../challenge-mcp` (mutates its `solut
 It writes a timestamped streaming-JSON transcript to `logs/run-<ts>.jsonl` (every message,
 tool call, and result) plus `logs/run-<ts>.prompt.md`. `make print-cmd` shows the invocation.
 
+At launch `make run` also records the transcript's absolute path to `../challenge-mcp/.run-log`
+(single line, overwritten each run). This lets `challenge-mcp`'s `make save NAME=<x>` auto-bundle
+the current run's transcript (`transcript.jsonl` + rendered `transcript.md`) with **no `LOG=`** —
+it reads the sidecar to find the log.
+
 ## Run (parallel, isolated)
 
 ```sh

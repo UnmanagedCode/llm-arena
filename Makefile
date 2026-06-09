@@ -26,6 +26,9 @@ SPEC         = prompt.v4.md
 PROMPT       = start-prompt.md
 LOG_DIR      = logs
 RUNS_DIR     = runs
+# Sidecar written at launch so challenge-mcp's `make save` can auto-bundle the
+# current run's transcript without a LOG= argument (single line, abs path).
+RUN_LOG_SIDECAR = ../challenge-mcp/.run-log
 RUNS        ?= opus sonnet     # space-separated list of <tag=model|model> for `make parallel`
 
 # Built-in tools are limited to ToolSearch — the loader for the deferred MCP tools.
@@ -90,6 +93,7 @@ run: check $(PROMPT)
 	@ts=$$(date +%Y%m%d-%H%M%S); \
 	log=$(LOG_DIR)/run-$$ts.jsonl; \
 	cp $(PROMPT) $(LOG_DIR)/run-$$ts.prompt.md; \
+	echo "$(CURDIR)/$$log" > $(RUN_LOG_SIDECAR); \
 	echo "Running Claude ($(MODEL)); transcript -> $$log"; \
 	$(CLAUDE) $(CLAUDE_ARGS) < $(PROMPT) | tee "$$log"; \
 	echo "Done. Transcript: $$log"
