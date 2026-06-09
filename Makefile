@@ -25,6 +25,8 @@ HEADER       = prompt-header.md
 SPEC         = ../prompt.v4.md
 PROMPT       = start-prompt.md
 LOG_DIR      = logs
+RUNS_DIR     = runs
+RUNS        ?= opus sonnet     # space-separated list of <tag=model|model> for `make parallel`
 
 # Built-in tools are limited to ToolSearch — the loader for the deferred MCP tools.
 # (`--tools ""` would strip ToolSearch too, leaving the MCP tools unreachable.)
@@ -52,9 +54,13 @@ CLAUDE_ARGS = -p \
 help:
 	@echo "Targets:"
 	@echo "  make prompt     - build $(PROMPT) from $(HEADER) + $(SPEC)"
-	@echo "  make run        - run Claude headless, restricted to challenge-mcp tools"
-	@echo "  make print-cmd  - print the claude invocation without running"
-	@echo "Vars: MODEL=$(MODEL)  MAX_BUDGET=$(MAX_BUDGET)  EXTRA_FLAGS="
+	@echo "  make run        - run Claude headless (mutates challenge-mcp directly)"
+	@echo "  make parallel RUNS=\"opus sonnet a=opus\""
+	@echo "                  - run several ISOLATED runs in parallel; archive to $(RUNS_DIR)/"
+	@echo "  make list-runs  - summarize archived runs in $(RUNS_DIR)/"
+	@echo "  make promote NAME=<tag>  - restore an archived run into challenge-mcp working tree"
+	@echo "  make print-cmd  - print the single-run claude invocation"
+	@echo "Vars: MODEL=$(MODEL)  MAX_BUDGET=$(MAX_BUDGET)  RUNS=\"$(RUNS)\"  EXTRA_FLAGS="
 	@echo "claude binary: $(CLAUDE)"
 
 # Assemble the start prompt: the mission/instructions header followed by the
@@ -87,3 +93,27 @@ run: check $(PROMPT)
 	echo "Running Claude ($(MODEL)); transcript -> $$log"; \
 	$(CLAUDE) $(CLAUDE_ARGS) < $(PROMPT) | tee "$$log"; \
 	echo "Done. Transcript: $$log"
+
+# Run several isolated runs in parallel and archive each to runs/<tag>/.
+# Each run gets its own copy of challenge-mcp (see run-parallel.sh), so they
+# never share solution.cs / replays / counters / build output.
+.PHONY: parallel
+parallel: check $(PROMPT)
+	@MAX_BUDGET="$(MAX_BUDGET)" CLAUDE="$(CLAUDE)" ./run-parallel.sh $(RUNS)
+
+# Summarize every archived run (the single central store).
+.PHONY: list-runs
+list-runs:
+	@if [ -d $(RUNS_DIR) ] && [ -n "$$(ls -A $(RUNS_DIR) 2>/dev/null)" ]; then \
+	  for d in $(RUNS_DIR)/*/; do \
+	    echo "=== $$(basename $$d) ==="; \
+	    sed 's/^/  /' "$$d/meta.txt" 2>/dev/null || echo "  (no meta)"; \
+	  done; \
+	else echo "(no runs in $(RUNS_DIR)/)"; fi
+
+# Restore an archived run into the challenge-mcp working tree (delegates to its
+# restore target, which reads the same central store).
+.PHONY: promote
+promote:
+	@test -n "$(NAME)" || { echo "usage: make promote NAME=<tag>"; exit 2; }
+	@$(MAKE) -C ../challenge-mcp restore NAME=$(NAME)

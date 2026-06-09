@@ -4,7 +4,7 @@ Runs **Claude Code headless** to autonomously develop the C# SnakeBot in
 [`../challenge-mcp/solution/solution.cs`](../challenge-mcp/solution/solution.cs), restricted to **only** the `challenge-mcp`
 MCP tools, with the entire session logged.
 
-## Run
+## Run (single)
 
 ```sh
 cd challenge-claude
@@ -12,9 +12,37 @@ make run                 # default model sonnet
 make run MODEL=opus      # stronger model
 ```
 
-Each run writes a timestamped, full streaming-JSON transcript to `logs/run-<ts>.jsonl`
-(every message, tool call, and tool result) plus `logs/run-<ts>.prompt.md` (the exact
-prompt used). `make print-cmd` shows the invocation without running it.
+A single `make run` works **directly** on `../challenge-mcp` (mutates its `solution.cs`).
+It writes a timestamped streaming-JSON transcript to `logs/run-<ts>.jsonl` (every message,
+tool call, and result) plus `logs/run-<ts>.prompt.md`. `make print-cmd` shows the invocation.
+
+## Run (parallel, isolated)
+
+```sh
+make parallel RUNS="opus sonnet"        # one isolated run per model
+make parallel RUNS="a=opus b=opus"      # explicit tags (e.g. repeats of one model)
+make parallel RUNS="opus sonnet" MAX_BUDGET=20
+```
+
+Each run gets its **own copy** of `challenge-mcp` under `.work/<tag>/`, so they never share
+`solution.cs`, replays, counters, or build output (they share only the read-only
+`../challenge` engine). Per-run transcripts go to `logs/parallel-<ts>-<tag>.jsonl`, and when
+a run finishes its result is archived to `runs/<tag>/` and its `.work` copy removed.
+See [`run-parallel.sh`](run-parallel.sh).
+
+## Saved runs (one central store)
+
+All completed runs live in **`runs/<tag>/`** — each containing `solution.cs`, `replays/`,
+`.counters.json`, the `transcript.jsonl`, the `prompt.md`, and a `meta.txt` summary.
+
+```sh
+make list-runs              # summarize every archived run
+make promote NAME=opus      # restore a run into the challenge-mcp working tree
+make -C ../challenge-mcp replay REPLAY=../challenge-claude/runs/opus/replays/submit-002.json
+```
+
+This same `runs/` directory is what `challenge-mcp`'s `make save` / `restore` / `list-runs`
+use (its `RUNS_DIR` points here), so there is a single source of truth for saved runs.
 
 ## What it does
 
