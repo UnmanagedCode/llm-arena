@@ -75,6 +75,10 @@ for i in "${!pids[@]}"; do
   [ -d "$w/replays" ] && cp -r "$w/replays" "$dest/replays"
   [ -f "$w/.counters.json" ] && cp "$w/.counters.json" "$dest/.counters.json"
   cp "$log" "$dest/transcript.jsonl" 2>/dev/null
+  # Render a human-readable transcript.md alongside the jsonl so every runs/<tag>/
+  # matches challenge-mcp's `make save` output (jsonl + md). Non-fatal on failure.
+  python3 jsonl_to_md.py "$dest/transcript.jsonl" "$dest/transcript.md" >/dev/null 2>&1 \
+    || echo "[$tag] WARNING: transcript.md render failed (jsonl_to_md.py)"
   cp "$PROMPT" "$dest/prompt.md" 2>/dev/null
   { echo "tag: $tag"; echo "saved: $ts (exit: $status)"; node summarize.js "$log" 2>/dev/null; } > "$dest/meta.txt"
   rm -rf "$w"
