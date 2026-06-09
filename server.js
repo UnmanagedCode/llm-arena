@@ -20,7 +20,7 @@ import {
   ListToolsRequestSchema,
   CallToolRequestSchema,
 } from '@modelcontextprotocol/sdk/types.js'
-import { readFileSync, writeFileSync, existsSync, statSync, mkdirSync, mkdtempSync, rmSync } from 'fs'
+import { readFileSync, writeFileSync, copyFileSync, existsSync, statSync, mkdirSync, mkdtempSync, rmSync } from 'fs'
 import { spawn } from 'child_process'
 import { fileURLToPath } from 'url'
 import { dirname, join, resolve } from 'path'
@@ -462,7 +462,7 @@ async function runGame({ opp, seed, replayPath }) {
   lines.push(`Scores — Solution: ${sol ?? '?'}, ${opp.name}: ${oppScore ?? '?'}`)
   lines.push(`Winner: ${result.winner ?? 'unknown'}`)
   if (result.failCause) lines.push(`failCause: ${result.failCause}`)
-  lines.push('', "Solution's captured streams (use read/rgrep with these file names):")
+  lines.push('', "Solution's captured streams (use read/rgrep/bash with these file names):")
   lines.push(fileLine('test.stdin.txt'))
   lines.push(fileLine('test.stdout.txt'))
   lines.push(fileLine('test.stderr.txt'))
@@ -550,7 +550,7 @@ async function ensureLlboxCompiled() {
 // `argv` spawns inherits the same restrictions. `stdin` is fed to the process
 // then closed. Returns { ok:false, setupError } if the launcher can't be built,
 // else { ok:true, code, stdout, stderr, timedOut }.
-async function runSandboxed({ argv, readablePaths = [], writablePaths = [], stdin = '', timeoutMs = BASH_TIMEOUT_DEFAULT_MS }) {
+async function runSandboxed({ argv, readablePaths = [], writablePaths = [], writableDirs = [], stdin = '', timeoutMs = BASH_TIMEOUT_DEFAULT_MS, cwd, homeDir }) {
   const built = await ensureLlboxCompiled()
   if (built) return { ok: false, setupError: built }
 
@@ -562,28 +562,26 @@ async function runSandboxed({ argv, readablePaths = [], writablePaths = [], stdi
   for (const p of writablePaths) {
     if (existsSync(p)) specs.push('RW:' + p)
   }
+  for (const p of writableDirs) {
+    if (existsSync(p)) specs.push('RWDIR:' + p)
+  }
   const llboxArgs = [...specs, '--', ...argv]
 
   // ulimit guards (best-effort; ignore failures). CPU cap tracks the wall clock.
+  // -f 51200: cap individual scratch files at ~25 MB (512-byte blocks).
   const cpuSecs = Math.ceil(timeoutMs / 1000) + 1
-  const ulimits = `ulimit -v ${SANDBOX_AS_KB} 2>/dev/null; ulimit -t ${cpuSecs} 2>/dev/null; ulimit -f 0 2>/dev/null;`
+  const ulimits = `ulimit -v ${SANDBOX_AS_KB} 2>/dev/null; ulimit -t ${cpuSecs} 2>/dev/null; ulimit -f 51200 2>/dev/null;`
   // Minimal env — don't leak the server's environment (budget config etc.) into
   // the sandboxed program. PATH covers /usr/bin (+ usr-merged /bin) and node.
-  const env = { PATH: '/usr/bin:/usr/local/bin', HOME: '/tmp', LANG: 'C.UTF-8', PYTHONDONTWRITEBYTECODE: '1' }
+  const env = { PATH: '/usr/bin:/usr/local/bin', HOME: homeDir || '/tmp', LANG: 'C.UTF-8', PYTHONDONTWRITEBYTECODE: '1' }
 
   const r = await run(BASH, ['-c', `${ulimits} exec "$@"`, 'sandbox', LLBOX, ...llboxArgs], {
     timeoutMs,
     input: stdin,
     env,
+    cwd,
   })
   return { ok: true, ...r }
-}
-
-// The read-only paths the `bash` sandbox grants: the OS runtime base plus the
-// project files `read` exposes that currently exist (the stream files appear
-// only after a `test` run — same existsSync gating as toolRead).
-function bashReadablePaths() {
-  return [...SANDBOX_BASE_PATHS, ...FILE_NAMES.map((n) => FILES[n]).filter((p) => existsSync(p))]
 }
 
 function truncTail(s) {
@@ -603,22 +601,53 @@ async function toolBash({ command, timeout } = {}) {
   let timeoutMs = BASH_TIMEOUT_DEFAULT_MS
   if (Number.isFinite(timeout) && timeout > 0) timeoutMs = Math.min(Math.floor(timeout), BASH_TIMEOUT_MAX_MS)
 
-  const res = await runSandboxed({
-    argv: [BASH, '-c', command],
-    readablePaths: bashReadablePaths(),
-    writablePaths: SANDBOX_RW_PATHS,
-    timeoutMs,
-  })
-  if (!res.ok) return errText(res.setupError)
-  if (BASH_LIMIT > 0) bumpCount('bash')
+  const workdir = mkdtempSync(join(tmpdir(), 'mcp-bash-'))
+  try {
+    // Copy existing project files into the workdir under their short names.
+    // The sandboxed command can then access them by name relative to cwd
+    // (no absolute paths needed). Copies are disposable; real files are untouched.
+    for (const [name, src] of Object.entries(FILES)) {
+      if (existsSync(src)) copyFileSync(src, join(workdir, name))
+    }
+    const res = await runSandboxed({
+      argv: [BASH, '-c', command],
+      readablePaths: SANDBOX_BASE_PATHS,
+      writablePaths: SANDBOX_RW_PATHS,
+      writableDirs: [workdir],
+      cwd: workdir,
+      homeDir: workdir,
+      timeoutMs,
+    })
+    if (!res.ok) return errText(res.setupError)
+    if (BASH_LIMIT > 0) bumpCount('bash')
 
-  const lines = []
-  if (res.timedOut) lines.push(`Timed out after ${timeoutMs}ms (process killed).`)
-  lines.push(`exit code: ${res.code}`)
-  lines.push('', '--- stdout ---', truncTail(res.stdout).trimEnd() || '(empty)')
-  lines.push('', '--- stderr ---', truncTail(res.stderr).trimEnd() || '(empty)')
-  if (BASH_LIMIT > 0) lines.push('', remainingText('bash', BASH_LIMIT))
-  return text(lines.join('\n'))
+    // Write-through for solution.cs: if the run completed (not killed) and the
+    // workdir copy exists and differs from the real file, persist the change.
+    // test.*.txt are captured outputs — edits to their copies are discarded.
+    let solutionUpdated = false
+    if (!res.timedOut) {
+      const copy = join(workdir, 'solution.cs')
+      if (existsSync(copy)) {
+        const copyBuf = readFileSync(copy)
+        const realBuf = existsSync(SOLUTION_CS) ? readFileSync(SOLUTION_CS) : Buffer.alloc(0)
+        if (!copyBuf.equals(realBuf)) {
+          writeFileSync(SOLUTION_CS, copyBuf)
+          solutionUpdated = true
+        }
+      }
+    }
+
+    const lines = []
+    if (res.timedOut) lines.push(`Timed out after ${timeoutMs}ms (process killed).`)
+    lines.push(`exit code: ${res.code}`)
+    lines.push('', '--- stdout ---', truncTail(res.stdout).trimEnd() || '(empty)')
+    lines.push('', '--- stderr ---', truncTail(res.stderr).trimEnd() || '(empty)')
+    if (solutionUpdated) lines.push('', '(solution.cs updated by this run)')
+    if (BASH_LIMIT > 0) lines.push('', remainingText('bash', BASH_LIMIT))
+    return text(lines.join('\n'))
+  } finally {
+    rmSync(workdir, { recursive: true, force: true })
+  }
 }
 
 // Startup preflight: exercise the REAL sandbox path and assert every guarantee
@@ -629,30 +658,40 @@ async function preflightBash() {
     BASH_PREFLIGHT_REASON = built
     return false
   }
-  const dir = mkdtempSync(join(tmpdir(), 'mcp-bash-preflight-'))
-  const allowed = join(dir, 'allowed.txt')
+  const workdir = mkdtempSync(join(tmpdir(), 'mcp-bash-preflight-'))
   try {
-    writeFileSync(allowed, 'SENTINEL-OK\n')
-    const A = JSON.stringify(allowed) // safely-quoted path literal for the script
+    writeFileSync(join(workdir, 'allowed.txt'), 'SENTINEL-OK\n')
     const check = [
       'ok=1',
-      `A=${A}`,
-      'grep -q SENTINEL-OK "$A" || { ok=0; echo "read-allowed FAIL"; }',
+      // file accessible by short name (cwd = workdir)
+      'test -f allowed.txt || { ok=0; echo "file-in-cwd FAIL"; }',
+      'grep -q SENTINEL-OK allowed.txt || { ok=0; echo "read-by-name FAIL"; }',
+      // ls lists it (READ_DIR works)
+      'ls | grep -qF allowed.txt || { ok=0; echo "ls-lists FAIL"; }',
+      // writing a scratch file in the workdir succeeds (RWDIR write)
+      'printf scratch > scratch.txt && grep -q scratch scratch.txt || { ok=0; echo "write-in-workdir FAIL"; }',
+      // writing outside the workdir is denied
+      'if (printf x > /tmp/mcp-bash-outside-$$) 2>/dev/null; then ok=0; echo "WRITE OUTSIDE LEAK"; fi',
+      // interpreter spawns
       "python3 -c 'print(1)' >/dev/null 2>&1 || { ok=0; echo 'spawn-python FAIL'; }",
       'printf x | grep -q x || { ok=0; echo "spawn-grep FAIL"; }',
       "node -e 'process.exit(0)' >/dev/null 2>&1 || { ok=0; echo 'spawn-node FAIL'; }",
+      // network denied
       "if python3 -c 'import socket; socket.create_connection((\"1.1.1.1\",53),2)' 2>/dev/null; then ok=0; echo 'NET LEAK'; fi",
-      // io_uring_setup (425) must be denied (EPERM, errno 1) — else io_uring is an alternate network path.
+      // io_uring_setup (425) must be denied (EPERM=1) — alternate network path on kernels >= 5.19
       "if python3 -c 'import ctypes,sys; l=ctypes.CDLL(None,use_errno=True); r=l.syscall(425,1,0); sys.exit(0 if (r==-1 and ctypes.get_errno()==1) else 1)'; then :; else ok=0; echo 'IO_URING NOT DENIED'; fi",
+      // sensitive paths denied
       'if cat /etc/shadow >/dev/null 2>&1; then ok=0; echo "SHADOW LEAK"; fi',
       'if ls /home >/dev/null 2>&1; then ok=0; echo "HOME LEAK"; fi',
-      'if (printf x > "$A") 2>/dev/null; then ok=0; echo "WRITE LEAK"; fi',
       '[ "$ok" = 1 ] && echo PREFLIGHT_OK || echo PREFLIGHT_FAIL',
     ].join('\n')
     const res = await runSandboxed({
       argv: [BASH, '-c', check],
-      readablePaths: [...SANDBOX_BASE_PATHS, allowed],
+      readablePaths: SANDBOX_BASE_PATHS,
       writablePaths: SANDBOX_RW_PATHS,
+      writableDirs: [workdir],
+      cwd: workdir,
+      homeDir: workdir,
       timeoutMs: 20000,
     })
     if (!res.ok) {
@@ -664,7 +703,7 @@ async function preflightBash() {
     return false
   } finally {
     try {
-      rmSync(dir, { recursive: true, force: true })
+      rmSync(workdir, { recursive: true, force: true })
     } catch {}
   }
 }
@@ -672,7 +711,7 @@ async function preflightBash() {
 const BASH_TOOL = {
   name: 'bash',
   description:
-    'Run a bash command in a locked-down sandbox (Landlock + seccomp): NO network, and a read-only filesystem limited to the OS runtime plus exactly the project files `read` exposes (solution.cs, test.stdin.txt, test.stdout.txt, test.stderr.txt — the stream files appear only after a `test` run). The command may spawn python3, node, grep, awk, coreutils, etc.; every child inherits the same no-network, read-only restrictions. Writes are denied everywhere. Returns stdout, stderr, exit code, and a timed-out flag.' +
+    'Run a bash command in a locked-down sandbox (Landlock + seccomp): NO network. Per call, a fresh tmp working directory is created and the current project files (solution.cs, test.stdin.txt/stdout/stderr — whichever exist) are copied in under their short names; the command runs with that directory as cwd. Use cat, grep, awk, sed, python3, node, or any coreutils on the files by name — e.g. `grep "Exception" test.stderr.txt`, `awk … test.stdin.txt`, `python3 -c "…" test.stdout.txt`, `sed … solution.cs`. The working directory is writable (scratch files OK); writes outside it are denied. solution.cs is write-through: if the run edits it (and does NOT time out), the change is copied back to the real file — same effect as the write/edit tools. The stream files (test.*.txt) are read-only snapshots; edits to them are discarded. Every spawned child inherits the same restrictions. Returns stdout, stderr, exit code, timed-out flag, and a note if solution.cs was updated.' +
     (BASH_LIMIT > 0 ? ` Limited to ${BASH_LIMIT} call(s) (CHALLENGE_MCP_BASH_LIMIT).` : ''),
   inputSchema: {
     type: 'object',
