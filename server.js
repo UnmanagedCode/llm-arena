@@ -466,12 +466,7 @@ async function runGame({ opp, seed, replayPath }) {
   lines.push(fileLine('test.stdin.txt'))
   lines.push(fileLine('test.stdout.txt'))
   lines.push(fileLine('test.stderr.txt'))
-  if (replayPath && existsSync(replayPath)) {
-    const rel = replayPath.replace(`${HERE}/`, '')
-    lines.push('', `Replay saved: ${rel}`)
-    lines.push(`Watch it in the web UI:  make -C challenge-mcp replay REPLAY=${rel}`)
-    lines.push('  then open http://localhost:8888/test.html')
-  }
+
   if (summaries.length) {
     lines.push('', 'Recent referee summaries:')
     lines.push(...summaries.map((l) => `  ${l}`))
