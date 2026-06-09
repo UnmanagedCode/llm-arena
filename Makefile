@@ -75,7 +75,7 @@ prompt: $(PROMPT)
 .PHONY: check
 check:
 	@test -n "$(CLAUDE)" || { echo "claude CLI not found (set CLAUDE=/path/to/claude)"; exit 1; }
-	@test -f /workspaces/Openrouter/challenge-mcp/server.js || { echo "challenge-mcp server.js missing — build challenge-mcp first"; exit 1; }
+	@test -f /workspaces/cc-projects/challenge-mcp/server.js || { echo "challenge-mcp server.js missing — build challenge-mcp first"; exit 1; }
 
 .PHONY: print-cmd
 print-cmd: check
