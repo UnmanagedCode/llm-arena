@@ -454,7 +454,7 @@ async function runGame({ opp, seed, replayPath }) {
     if (!existsSync(path)) return `  ${name}: (not written)`
     const n = readFileSync(path, 'utf8').replace(/\n$/, '')
     const lineCount = n === '' ? 0 : n.split('\n').length
-    return `  ${name}: ${lineCount} line(s)`
+    return `  ${name}: ${lineCount} line(s)  —  ${path}`
   }
 
   const lines = []
@@ -462,7 +462,7 @@ async function runGame({ opp, seed, replayPath }) {
   lines.push(`Scores — Solution: ${sol ?? '?'}, ${opp.name}: ${oppScore ?? '?'}`)
   lines.push(`Winner: ${result.winner ?? 'unknown'}`)
   if (result.failCause) lines.push(`failCause: ${result.failCause}`)
-  lines.push('', "Solution's captured streams (use read/rgrep with these file names):")
+  lines.push('', "Solution's captured streams — inspect with read/rgrep (by file name), or with the bash tool (run grep/awk/python3/node etc. on the absolute paths shown):")
   lines.push(fileLine('test.stdin.txt'))
   lines.push(fileLine('test.stdout.txt'))
   lines.push(fileLine('test.stderr.txt'))
