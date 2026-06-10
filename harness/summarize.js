@@ -24,7 +24,7 @@ for (const l of lines) {
   }
   if (m.type === 'result') res = m
 }
-const shortTools = Object.entries(tools).map(([k, v]) => `${k.replace('mcp__challenge-mcp__', '')}:${v}`).join(' ')
+const shortTools = Object.entries(tools).map(([k, v]) => `${k.replace('mcp__arena__', '')}:${v}`).join(' ')
 console.log(`model: ${model}`)
 if (res) console.log(`result: ${res.subtype} | turns: ${res.num_turns} | cost_usd: ${Number(res.total_cost_usd || 0).toFixed(2)} | ${Math.round((res.duration_ms || 0) / 1000)}s`)
 console.log(`tools: ${shortTools}`)

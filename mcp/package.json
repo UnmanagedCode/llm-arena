@@ -1,10 +1,10 @@
 {
-  "name": "challenge-mcp",
+  "name": "arena-mcp",
   "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
-    "challenge-mcp": "./server.js"
+    "arena-mcp": "./server.js"
   },
   "scripts": {
     "start": "node server.js"

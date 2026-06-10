@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 /**
- * challenge-mcp — an MCP server to develop a C# bot (solution.cs) for the
- * sibling `challenge` CodinGame game.
+ * arena — an MCP server to develop a C# bot (solution.cs) for the
+ * CodinGame challenge under ../challenges/ (default: winter-2026-exotec;
+ * override with ARENA_CHALLENGE_DIR).
  *
  * Tools:
  *   read    — read solution.cs (cat -n format, like the built-in Read)
@@ -11,7 +12,7 @@
  *   test    — play a headless game (solution vs a configurable opponent) and
  *             return scores, winner, the solution's stderr, and game summaries
  *
- * Transport: stdio. Registered via the repo-root .mcp.json.
+ * Transport: stdio. Registered via harness/mcp.json.
  */
 
 import { Server } from '@modelcontextprotocol/sdk/server/index.js'
@@ -27,7 +28,9 @@ import { dirname, join, resolve } from 'path'
 import { tmpdir } from 'os'
 
 const HERE = dirname(fileURLToPath(import.meta.url))
-const CHALLENGE = resolve(HERE, '..', 'challenge')
+const CHALLENGE = process.env.ARENA_CHALLENGE_DIR
+  ? resolve(process.env.ARENA_CHALLENGE_DIR)
+  : resolve(HERE, '..', 'challenges', 'winter-2026-exotec')
 const SOLUTION_CS = join(HERE, 'solution', 'solution.cs')
 const SOLUTION_CSPROJ = join(HERE, 'solution', 'solution.csproj')
 const SOLUTION_DLL = join(HERE, 'solution', 'bin', 'Release', 'net8.0', 'solution.dll')
@@ -60,16 +63,16 @@ const FILE_NAMES = Object.keys(FILES)
 const READ_LIMIT = 2000
 
 // Call budgets. Configurable via env in the MCP server definition (.mcp.json):
-//   CHALLENGE_MCP_TEST_LIMIT   — max `test` calls   (default 50)
-//   CHALLENGE_MCP_SUBMIT_LIMIT — max `submit` calls (default 5)
+//   ARENA_TEST_LIMIT   — max `test` calls   (default 50)
+//   ARENA_SUBMIT_LIMIT — max `submit` calls (default 5)
 // A non-positive / unparseable value means "unlimited".
 function envLimit(name, dflt) {
   const v = parseInt(process.env[name] ?? '', 10)
   if (Number.isNaN(v)) return dflt
   return v
 }
-const TEST_LIMIT = envLimit('CHALLENGE_MCP_TEST_LIMIT', 50)
-const SUBMIT_LIMIT = envLimit('CHALLENGE_MCP_SUBMIT_LIMIT', 5)
+const TEST_LIMIT = envLimit('ARENA_TEST_LIMIT', 50)
+const SUBMIT_LIMIT = envLimit('ARENA_SUBMIT_LIMIT', 5)
 
 // --- sandbox (Landlock + seccomp via runner/llbox.c) -----------------------
 // `bash` runs a caller script confined by Landlock (read-only FS) + a seccomp
@@ -100,7 +103,7 @@ const SANDBOX_RW_PATHS = ['/dev/null', '/dev/full']
 const BASH = '/bin/bash'
 const BASH_TIMEOUT_DEFAULT_MS = 30000
 const BASH_TIMEOUT_MAX_MS = 120000
-const BASH_LIMIT = envLimit('CHALLENGE_MCP_BASH_LIMIT', 0)
+const BASH_LIMIT = envLimit('ARENA_BASH_LIMIT', 0)
 let BASH_OK = false
 let BASH_PREFLIGHT_REASON = ''
 
@@ -299,7 +302,7 @@ async function toolCompile() {
   const probe = await run('dotnet', ['--version'])
   if (probe.spawnError) {
     return errText(
-      'The .NET SDK (`dotnet`) is not on PATH. Run `make bootstrap` in challenge-mcp to install it.'
+      'The .NET SDK (`dotnet`) is not on PATH. Run `make bootstrap` in mcp/ to install it.'
     )
   }
   const r = await run('dotnet', ['build', '-c', 'Release', '--nologo', SOLUTION_CSPROJ], {
@@ -398,7 +401,7 @@ async function runGame({ opp, seed, replayPath }) {
     return {
       consumed: false,
       isError: true,
-      text: `The challenge is not built (${CLASSES} missing). Run \`make bootstrap\` in challenge-mcp (it builds the challenge).`,
+      text: `The challenge is not built (${CLASSES} missing). Run \`make bootstrap\` in mcp/ (it builds the challenge).`,
     }
   }
   // 2. solution must be compiled
@@ -707,7 +710,7 @@ const BASH_TOOL = {
   name: 'bash',
   description:
     'Run a bash command in a locked-down sandbox (Landlock + seccomp): NO network. Per call, a fresh tmp working directory is created and the current project files (solution.cs, test.stdin.txt/stdout/stderr — whichever exist) are copied in under their short names; the command runs with that directory as cwd. Use cat, grep, awk, sed, python3, node, or any coreutils on the files by name — e.g. `grep "Exception" test.stderr.txt`, `awk … test.stdin.txt`, `python3 -c "…" test.stdout.txt`, `sed … solution.cs`. The working directory is writable (scratch files OK); writes outside it are denied. solution.cs is write-through: if the run edits it (and does NOT time out), the change is copied back to the real file — same effect as the write/edit tools. The stream files (test.*.txt) are read-only snapshots; edits to them are discarded. Every spawned child inherits the same restrictions. Returns stdout, stderr, exit code, timed-out flag, and a note if solution.cs was updated.' +
-    (BASH_LIMIT > 0 ? ` Limited to ${BASH_LIMIT} call(s) (CHALLENGE_MCP_BASH_LIMIT).` : ''),
+    (BASH_LIMIT > 0 ? ` Limited to ${BASH_LIMIT} call(s) (ARENA_BASH_LIMIT).` : ''),
   inputSchema: {
     type: 'object',
     properties: {
@@ -798,7 +801,7 @@ const TOOLS = [
   },
   {
     name: 'test',
-    description: `Run a headless game of the compiled solution against an opponent. Returns scores, winner, the captured stream files (inspect with read/rgrep), and the number of test calls remaining. opponent must be one of the configured choices: ${startupCfg.testAvailable.join(', ') || '(none configured)'} (default "${startupCfg.testAvailable.includes('boss') ? 'boss' : startupCfg.testAvailable[0] ?? ''}"); configure the set via testAvailable in opponents.json. Optional integer seed for reproducibility. Limited to ${TEST_LIMIT > 0 ? TEST_LIMIT : 'unlimited'} call(s) (CHALLENGE_MCP_TEST_LIMIT).`,
+    description: `Run a headless game of the compiled solution against an opponent. Returns scores, winner, the captured stream files (inspect with read/rgrep), and the number of test calls remaining. opponent must be one of the configured choices: ${startupCfg.testAvailable.join(', ') || '(none configured)'} (default "${startupCfg.testAvailable.includes('boss') ? 'boss' : startupCfg.testAvailable[0] ?? ''}"); configure the set via testAvailable in opponents.json. Optional integer seed for reproducibility. Limited to ${TEST_LIMIT > 0 ? TEST_LIMIT : 'unlimited'} call(s) (ARENA_TEST_LIMIT).`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -813,7 +816,7 @@ const TOOLS = [
   },
   {
     name: 'submit',
-    description: `Like test, but always plays the configured submit opponent ("${startupCfg.submitOpponent ?? '(none configured)'}", set via submitOpponent in opponents.json) and draws from a separate, smaller submission budget. Use this for your scored attempts. Returns scores, winner, the captured stream files, and the number of submissions remaining. Optional integer seed. Limited to ${SUBMIT_LIMIT > 0 ? SUBMIT_LIMIT : 'unlimited'} submission(s) (CHALLENGE_MCP_SUBMIT_LIMIT).`,
+    description: `Like test, but always plays the configured submit opponent ("${startupCfg.submitOpponent ?? '(none configured)'}", set via submitOpponent in opponents.json) and draws from a separate, smaller submission budget. Use this for your scored attempts. Returns scores, winner, the captured stream files, and the number of submissions remaining. Optional integer seed. Limited to ${SUBMIT_LIMIT > 0 ? SUBMIT_LIMIT : 'unlimited'} submission(s) (ARENA_SUBMIT_LIMIT).`,
     inputSchema: {
       type: 'object',
       properties: {
@@ -824,11 +827,11 @@ const TOOLS = [
 ]
 
 const mcp = new Server(
-  { name: 'challenge-mcp', version: '0.1.0' },
+  { name: 'arena', version: '0.1.0' },
   {
     capabilities: { tools: {} },
     instructions:
-      'Develop a C# SnakeBot in solution.cs for the sibling `challenge` game. Workflow: read/write/edit solution.cs, compile, then test against an opponent; use submit for scored attempts. test and submit have limited, separate call budgets (reported in each response). The game protocol is in prompt.txt / challenge/config/stub.txt.',
+      'Develop a C# SnakeBot in solution.cs for the CodinGame challenge game. Workflow: read/write/edit solution.cs, compile, then test against an opponent; use submit for scored attempts. test and submit have limited, separate call budgets (reported in each response). The game protocol is in the start prompt / the challenge\'s config/stub.txt.',
   }
 )
 
@@ -868,10 +871,10 @@ mcp.setRequestHandler(CallToolRequestSchema, async (req) => {
 BASH_OK = await preflightBash()
 if (BASH_OK) {
   TOOLS.push(BASH_TOOL)
-  console.error('[challenge-mcp] bash sandbox preflight passed; `bash` tool enabled.')
+  console.error('[arena] bash sandbox preflight passed; `bash` tool enabled.')
 } else {
   console.error(
-    `[challenge-mcp] bash sandbox preflight FAILED; \`bash\` tool disabled. Reason: ${BASH_PREFLIGHT_REASON}`
+    `[arena] bash sandbox preflight FAILED; \`bash\` tool disabled. Reason: ${BASH_PREFLIGHT_REASON}`
   )
 }
 

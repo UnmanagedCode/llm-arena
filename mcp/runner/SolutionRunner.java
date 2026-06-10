@@ -7,7 +7,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 
 /**
- * Headless game launcher for the challenge-mcp `test` tool.
+ * Headless game launcher for the arena MCP `test` tool.
  *
  * Unlike challenge/src/test/java/Main.java (which calls start(8888) and blocks
  * serving the web viewer), this calls simulate() to run one game to completion

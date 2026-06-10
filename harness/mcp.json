@@ -1,11 +1,11 @@
 {
   "mcpServers": {
-    "challenge-mcp": {
+    "arena": {
       "command": "node",
-      "args": ["../challenge-mcp/server.js"],
+      "args": ["../mcp/server.js"],
       "env": {
-        "CHALLENGE_MCP_TEST_LIMIT": "50",
-        "CHALLENGE_MCP_SUBMIT_LIMIT": "5"
+        "ARENA_TEST_LIMIT": "50",
+        "ARENA_SUBMIT_LIMIT": "5"
       }
     }
   }

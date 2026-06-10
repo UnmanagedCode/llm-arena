@@ -6,10 +6,10 @@ set of MCP tools. You have **no filesystem, shell, or web access** — the MCP t
 are your *only* way to act. The full game specification is included at the end of this
 prompt.
 
-## Your tools (from the `challenge-mcp` server)
+## Your tools (from the `arena` server)
 
 They are provided by an MCP server and are *deferred*: first call **ToolSearch** (e.g.
-`ToolSearch` with query `"select:challenge-mcp"` or keywords like `"read compile test"`)
+`ToolSearch` with query `"select:arena"` or keywords like `"read compile test"`)
 to load their schemas, then call them. If the first ToolSearch finds nothing, the server
 is still starting — just call ToolSearch again.
 

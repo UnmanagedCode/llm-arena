@@ -1,8 +1,8 @@
-# Makefile for challenge-mcp
+# Makefile for the arena MCP server
 # Bootstraps the .NET SDK and builds everything the MCP server needs:
 #   - the C# solution (solution/solution.dll)
 #   - the headless game launcher (bin/SolutionRunner.class)
-#   - the sibling challenge game engine (via ../challenge)
+#   - the challenge game engine (via ../challenges/winter-2026-exotec)
 #
 # Usage:
 #   make            # show this help
@@ -13,24 +13,27 @@
 
 DOTNET_CHANNEL ?= 8.0
 DOTNET_DIR     ?= $(HOME)/.dotnet
-CHALLENGE       = ../challenge
+# The challenge submodule is pristine; its makefile lives next to it as
+# challenges/<name>.mk and is invoked with `make -C $(CHALLENGE) -f $(CHALLENGE_MK)`.
+CHALLENGE      ?= ../challenges/winter-2026-exotec
+CHALLENGE_MK    = $(CURDIR)/../challenges/winter-2026-exotec.mk
 DEPS_CP         = $(CHALLENGE)/target/deps-classpath.txt
 BIN_DIR         = bin
 PORT           ?= 8888
 REPLAY         ?=
 
 # Run state: the working bot, its pristine baseline, and saved-run snapshots.
-# Saved runs live in ONE central store (shared with challenge-claude's parallel
+# Saved runs live in ONE central store (shared with the harness's parallel
 # flow); override RUNS_DIR to point elsewhere.
 SOLUTION    = solution/solution.cs
 BASELINE    = baseline/solution.cs
-RUNS_DIR   ?= ../challenge-claude/runs
+RUNS_DIR   ?= ../harness/runs
 REPLAYS_DIR = replays
 STREAMS     = test.stdin.txt test.stdout.txt test.stderr.txt
 COUNTERS    = .counters.json
 DOTNET_OUT  = solution/bin solution/obj
 NAME       ?=
-JSONL_TO_MD = $(CURDIR)/../challenge-claude/jsonl_to_md.py
+JSONL_TO_MD = $(CURDIR)/../harness/jsonl_to_md.py
 
 .DEFAULT_GOAL := help
 
@@ -77,7 +80,7 @@ install-dotnet:
 # classpath, both of which the `test` tool relies on.
 .PHONY: build-challenge
 build-challenge:
-	$(MAKE) -C $(CHALLENGE) build
+	$(MAKE) -C $(CHALLENGE) -f $(CHALLENGE_MK) build
 	@if [ ! -f $(DEPS_CP) ]; then \
 		echo "Caching challenge dependency classpath ..."; \
 		cd $(CHALLENGE) && mvn -q dependency:build-classpath -Dmdep.outputFile=target/deps-classpath.txt; \
@@ -121,11 +124,11 @@ verify:
 
 .PHONY: setup
 setup: bootstrap build
-	@echo "Setup complete. The MCP server is registered via the repo-root .mcp.json."
+	@echo "Setup complete. The MCP server is registered via harness/mcp.json."
 
 # Serve a saved replay (a game.json written by test/submit) in the web viewer.
 # Runs from the challenge/ dir so the runner finds its view assets, exactly like
-# `make run`. Blocks until you Ctrl-C. REPLAY may be relative to challenge-mcp/.
+# `make run`. Blocks until you Ctrl-C. REPLAY may be relative to mcp/.
 .PHONY: replay
 replay:
 	@test -n "$(REPLAY)" || { echo "usage: make replay REPLAY=replays/test-001.json [PORT=8888]"; exit 2; }
