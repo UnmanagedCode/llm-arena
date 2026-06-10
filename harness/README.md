@@ -1,24 +1,24 @@
-# challenge-claude
+# harness
 
 Runs **Claude Code headless** to autonomously develop the C# SnakeBot in
-[`../challenge-mcp/solution/solution.cs`](../challenge-mcp/solution/solution.cs), restricted to **only** the `challenge-mcp`
+[`../mcp/solution/solution.cs`](../mcp/solution/solution.cs), restricted to **only** the `arena`
 MCP tools, with the entire session logged.
 
 ## Run (single)
 
 ```sh
-cd challenge-claude
+cd harness
 make run                 # default model sonnet
 make run MODEL=opus      # stronger model
 make prompt              # (re)build start-prompt.md without running
 ```
 
-A single `make run` works **directly** on `../challenge-mcp` (mutates its `solution.cs`).
+A single `make run` works **directly** on `../mcp` (mutates its `solution.cs`).
 It writes a timestamped streaming-JSON transcript to `logs/run-<ts>.jsonl` (every message,
 tool call, and result) plus `logs/run-<ts>.prompt.md`. `make print-cmd` shows the invocation.
 
-At launch `make run` also records the transcript's absolute path to `../challenge-mcp/.run-log`
-(single line, overwritten each run). This lets `challenge-mcp`'s `make save NAME=<x>` auto-bundle
+At launch `make run` also records the transcript's absolute path to `../mcp/.run-log`
+(single line, overwritten each run). This lets `mcp`'s `make save NAME=<x>` auto-bundle
 the current run's transcript (`transcript.jsonl` + rendered `transcript.md`) with **no `LOG=`** —
 it reads the sidecar to find the log.
 
@@ -30,11 +30,11 @@ make parallel RUNS="a=opus b=opus"      # explicit tags (e.g. repeats of one mod
 make parallel RUNS="opus sonnet" MAX_BUDGET=20
 ```
 
-Each run gets its **own copy** of `challenge-mcp` under `.work/<tag>/`, so they never share
+Each run gets its **own copy** of `../mcp` under `.work/<tag>/`, so they never share
 `solution.cs`, replays, counters, or build output (they share only the read-only
-`../challenge` engine). Per-run transcripts go to `logs/parallel-<ts>-<tag>.jsonl`, and when
-a run finishes its result is archived to `runs/<tag>/` and its `.work` copy removed.
-See [`run-parallel.sh`](run-parallel.sh).
+challenge engine, passed via `ARENA_CHALLENGE_DIR`). Per-run transcripts go to
+`logs/parallel-<ts>-<tag>.jsonl`, and when a run finishes its result is archived to
+`runs/<tag>/` and its `.work` copy removed. See [`run-parallel.sh`](run-parallel.sh).
 
 ## Saved runs (one central store)
 
@@ -43,23 +43,23 @@ All completed runs live in **`runs/<tag>/`** — each containing `solution.cs`, 
 
 ```sh
 make list-runs              # summarize every archived run
-make promote NAME=opus      # restore a run into the challenge-mcp working tree
-make -C ../challenge-mcp replay REPLAY=../challenge-claude/runs/opus/replays/submit-002.json
+make promote NAME=opus      # restore a run into the mcp working tree
+make -C ../mcp replay REPLAY=../harness/runs/opus/replays/submit-002.json
 ```
 
-This same `runs/` directory is what `challenge-mcp`'s `make save` / `restore` / `list-runs`
+This same `runs/` directory is what `mcp`'s `make save` / `restore` / `list-runs`
 use (its `RUNS_DIR` points here), so there is a single source of truth for saved runs.
 
 ## What it does
 
 - Assembles the start prompt from [`prompt-header.md`](prompt-header.md) (the mission/instructions) + the
   game spec [`prompt.v4.md`](prompt.v4.md) into `start-prompt.md`, and feeds it to Claude on stdin.
-- Loads only the `challenge-mcp` server via [`mcp.json`](mcp.json) with `--strict-mcp-config`.
+- Loads only the `arena` server via [`mcp.json`](mcp.json) with `--strict-mcp-config`.
 - Limits built-in tools to **`ToolSearch`** only (`--tools "ToolSearch"`) and sets an
-  explicit allowlist (`--allowedTools ToolSearch mcp__challenge-mcp__read … mcp__challenge-mcp__submit`).
-  The challenge-mcp tools are *deferred*, so `ToolSearch` is required to load them — but no
+  explicit allowlist (`--allowedTools ToolSearch mcp__arena__read … mcp__arena__submit`).
+  The arena tools are *deferred*, so `ToolSearch` is required to load them — but no
   other built-in (Bash, Write, Edit, Read, …) is available. The net callable tool set is
-  exactly `ToolSearch` + `read/rgrep/write/edit/compile/test/submit`.
+  exactly `ToolSearch` + `read/rgrep/write/edit/compile/test/submit/bash`.
 - Runs with `--output-format stream-json --verbose` and `--permission-mode bypassPermissions`
   (safe here, since the only available tools are ToolSearch + the sandboxed MCP tools).
 

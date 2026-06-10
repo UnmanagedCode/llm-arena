@@ -1,8 +1,10 @@
-# challenge-mcp
+# mcp (the `arena` server)
 
 An MCP server for iteratively developing a **C# bot** (`solution/solution.cs`) for the
-sibling [`challenge`](../challenge) CodinGame game ("SnakeBot"). It lets an agent edit,
-compile, and play the bot against opponents without leaving the conversation.
+CodinGame challenge at [`../challenges/winter-2026-exotec`](../challenges/winter-2026-exotec)
+("SnakeBot"). It lets an agent edit, compile, and play the bot against opponents without
+leaving the conversation. The challenge path is overridable via the `ARENA_CHALLENGE_DIR`
+env var.
 
 ## Tools
 
@@ -28,7 +30,7 @@ visually. The `test`/`submit` response prints the path and the command to watch 
 To replay one in the web UI:
 
 ```sh
-make -C challenge-mcp replay REPLAY=replays/test-001.json  # PORT=8888 default; add PORT=NNNN to change
+make -C mcp replay REPLAY=replays/test-001.json  # PORT=8888 default; add PORT=NNNN to change
 # then open http://localhost:8888/test.html  (or :NNNN if you overrode the port)
 ```
 
@@ -53,24 +55,24 @@ make list-runs             # list saved runs (with timestamp, counters, replay c
 - The pristine starting point is checked in at [`baseline/solution.cs`](baseline/solution.cs); `make reset` copies it
   over the working `solution.cs`. (It lives outside `solution/` so the `.csproj` never tries
   to compile two `Main`s.)
-- Snapshots live in the **shared central store** `RUNS_DIR` (default `../challenge-claude/runs/`,
+- Snapshots live in the **shared central store** `RUNS_DIR` (default `../harness/runs/`,
   the same place the parallel-run flow archives to). Each `runs/<name>/` captures `solution.cs`,
   `replays/`, the stream logs, the counters, and a `meta.txt`. `restore` overwrites the working
   copies and clears build output, so run the `compile` tool (or `make build-solution`) after.
   Override with `make save RUNS_DIR=... NAME=...` to use a different location.
 - **Auto-transcript bundling:** `make save NAME=x` auto-bundles the current run's transcript
   (`transcript.jsonl` + rendered `transcript.md`) using the path recorded in `.run-log` by
-  challenge-claude's `make run`; no `LOG=` parameter needed. If `.run-log` is absent or points
+  the harness's `make run`; no `LOG=` parameter needed. If `.run-log` is absent or points
   to a nonexistent file, save succeeds silently with no transcript files.
 
 ### Call budgets
 
-`test` and `submit` each have an independent, configurable maximum number of calls. Every response reports how many calls remain. Limits are set on the MCP server definition in the repo-root [`.mcp.json`](../.mcp.json):
+`test` and `submit` each have an independent, configurable maximum number of calls. Every response reports how many calls remain. Limits are set on the MCP server definition in [`../harness/mcp.json`](../harness/mcp.json):
 
 ```json
 "env": {
-  "CHALLENGE_MCP_TEST_LIMIT": "50",
-  "CHALLENGE_MCP_SUBMIT_LIMIT": "5"
+  "ARENA_TEST_LIMIT": "50",
+  "ARENA_SUBMIT_LIMIT": "5"
 }
 ```
 
@@ -101,8 +103,8 @@ All opponent configuration lives in [`opponents/opponents.json`](opponents/oppon
 ```
 
 - `opponents` — the registry mapping a name to its agent command (run with the working
-  directory set to `challenge/`, so relative paths like `config/Boss.py` resolve). Add a
-  bot by dropping a script under `challenge/config/` and adding a `name -> command` entry.
+  directory set to the challenge dir, so relative paths like `config/Boss.py` resolve). Add a
+  bot by dropping a script under the challenge's `config/` and adding a `name -> command` entry.
 - `testAvailable` — the names `test` will accept. `test` rejects anything outside this
   list. `"self"` is a built-in pseudo-opponent (the solution playing a copy of itself) and
   needs no registry entry.
@@ -147,13 +149,13 @@ no Docker `--privileged`, no `sudo`, no kernel sysctl changes:
   `python3`/`grep`/`node` spawn; network denied; io_uring denied; `/etc/shadow` and `/home` denied).
   `bash` is advertised **only if the preflight passes** — otherwise it is omitted and the reason is
   logged to stderr.
-- **Budget:** optional `CHALLENGE_MCP_BASH_LIMIT` in `.mcp.json` env (non-positive / unset =
+- **Budget:** optional `ARENA_BASH_LIMIT` in the mcp.json env (non-positive / unset =
   unlimited), using the same `.counters.json` mechanism as `test`/`submit`.
 
 ## Setup
 
 ```sh
-cd challenge-mcp
+cd mcp
 make bootstrap   # installs the .NET SDK and builds the challenge engine
 make build       # npm install + compiles the launcher + bin/llbox + builds the solution
 make setup       # shortcut: bootstrap + build in one step
@@ -162,18 +164,21 @@ make verify      # confirms dotnet / java / node are present
 
 `make bootstrap` installs the .NET SDK 8.0 via Microsoft's official script into
 `~/.dotnet` and symlinks `dotnet` into `/usr/local/bin` so the MCP server can find it.
+It builds the challenge engine via the extracted makefile:
+`make -C ../challenges/winter-2026-exotec -f ../winter-2026-exotec.mk build`.
 
 ## How it works
 
 - The challenge is a Java/Maven game; agents are arbitrary shell commands that talk the
-  protocol in [`../prompt.txt`](../prompt.txt) / [`../challenge/config/stub.txt`](../challenge/config/stub.txt) over stdin/stdout.
+  protocol in the harness's game spec ([`../harness/prompt.v4.md`](../harness/prompt.v4.md)) /
+  [`../challenges/winter-2026-exotec/config/stub.txt`](../challenges/winter-2026-exotec/config/stub.txt) over stdin/stdout.
 - `compile` builds `solution.cs` to `solution/bin/Release/net8.0/solution.dll`.
 - `test` runs [`runner/SolutionRunner.java`](runner/SolutionRunner.java) — a headless launcher that calls the engine's
   `MultiplayerGameRunner.simulate()` and prints the `GameResult` (scores, per-agent
   stderr, summaries, failCause) as JSON. It runs with the working directory set to
-  `challenge/` so relative agent commands resolve. The solution always plays as player 0.
+  the challenge dir so relative agent commands resolve. The solution always plays as player 0.
 
 ## Registration
 
-The repo-root [`.mcp.json`](../.mcp.json) registers this server (`node challenge-mcp/server.js`).
-Restart Claude Code after first setup so the tools load.
+[`../harness/mcp.json`](../harness/mcp.json) registers this server as **`arena`**
+(`node ../mcp/server.js`), so its tools surface as `mcp__arena__*`.
