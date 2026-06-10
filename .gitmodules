@@ -1,0 +1,3 @@
+[submodule "challenges/winter-2026-exotec"]
+	path = challenges/winter-2026-exotec
+	url = https://github.com/CodinGame/WinterChallenge2026-Exotec.git
