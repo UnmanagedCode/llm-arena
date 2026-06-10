@@ -1,0 +1,12 @@
+node_modules/
+bin/
+solution/bin/
+solution/obj/
+test.stdin.txt
+test.stdout.txt
+test.stderr.txt
+.counters.json
+.run-log
+replays/
+runs/
+solution/solution.cs
