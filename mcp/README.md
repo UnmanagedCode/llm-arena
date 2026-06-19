@@ -52,9 +52,10 @@ make restore NAME=my-run   # restore that run into the working tree
 make list-runs             # list saved runs (with timestamp, counters, replay count)
 ```
 
-- The pristine starting point is checked in at [`baseline/solution.cs`](baseline/solution.cs); `make reset` copies it
-  over the working `solution.cs`. (It lives outside `solution/` so the `.csproj` never tries
-  to compile two `Main`s.)
+- The pristine starting point is checked in at [`baseline/solution.cs`](baseline/solution.cs). `make build` copies
+  it to `solution/solution.cs` **if and only if** the working file is absent (auto-seed on first
+  build); `make reset` copies it unconditionally and also clears replays / streams / counters /
+  build output. (It lives outside `solution/` so the `.csproj` never tries to compile two `Main`s.)
 - Snapshots live in the **shared central store** `RUNS_DIR` (default `../harness/runs/`,
   the same place the parallel-run flow archives to). Each `runs/<name>/` captures `solution.cs`,
   `replays/`, the stream logs, the counters, and a `meta.txt`. `restore` overwrites the working
@@ -166,6 +167,10 @@ make verify      # confirms dotnet / java / node are present
 `~/.dotnet` and symlinks `dotnet` into `/usr/local/bin` so the MCP server can find it.
 It builds the challenge engine via the extracted makefile:
 `make -C ../challenges/winter-2026-exotec -f ../winter-2026-exotec.mk build`.
+
+`make build` (and by extension `make setup`) auto-seeds `solution/solution.cs` from
+`baseline/solution.cs` when the working file is absent — a fresh clone is ready to
+build immediately without a manual `make reset` first. An existing bot is never overwritten.
 
 ## How it works
 
