@@ -8,12 +8,12 @@ if (!path) { console.error('usage: summarize.js <transcript.jsonl>'); process.ex
 let lines = []
 try { lines = fs.readFileSync(path, 'utf8').split('\n').filter((x) => x.trim()) } catch { console.log('(no transcript)'); process.exit(0) }
 
-let model = '?', res = null
+let model = '?', res = null, sid = ''
 const tools = {}
 const tests = [], submits = []
 for (const l of lines) {
   let m; try { m = JSON.parse(l) } catch { continue }
-  if (m.type === 'system' && m.subtype === 'init') model = m.model
+  if (m.type === 'system' && m.subtype === 'init') { model = m.model; if (m.session_id) sid = m.session_id }
   if (m.type === 'assistant') for (const b of m.message?.content || []) if (b.type === 'tool_use') tools[b.name] = (tools[b.name] || 0) + 1
   if (m.type === 'user') for (const b of m.message?.content || []) if (b.type === 'tool_result') {
     const t = typeof b.content === 'string' ? b.content : (b.content || []).map((x) => x.text || '').join('')
@@ -30,3 +30,4 @@ if (res) console.log(`result: ${res.subtype} | turns: ${res.num_turns} | cost_us
 console.log(`tools: ${shortTools}`)
 if (tests.length) console.log(`tests (${tests.length}), last: ${tests.slice(-1)[0]}`)
 if (submits.length) console.log(`submits (${submits.length}): ${submits.join('  ||  ')}`)
+if (sid) console.log(`session: ${sid}`)

@@ -29,6 +29,11 @@ RUNS_DIR     = runs
 # Sidecar written at launch so mcp's `make save` can auto-bundle the
 # current run's transcript without a LOG= argument (single line, abs path).
 RUN_LOG_SIDECAR = ../mcp/.run-log
+SESSION_SIDECAR = ../mcp/.session-id
+RESUME_PROMPT   = resume-prompt.md
+RESUME ?=
+ID     ?=
+RUN    ?=
 RUNS        ?= opus sonnet     # space-separated list of <tag=model|model> for `make parallel`
 
 # Built-in tools are limited to ToolSearch — the loader for the deferred MCP tools.
@@ -62,6 +67,7 @@ help:
 	@echo "                  - run several ISOLATED runs in parallel; archive to $(RUNS_DIR)/"
 	@echo "  make list-runs  - summarize archived runs in $(RUNS_DIR)/"
 	@echo "  make promote NAME=<tag>  - restore an archived run into the mcp working tree"
+	@echo "  make resume RUN=<tag>|ID=<session-id>  - resume a prior session (MODEL/MAX_BUDGET still apply)"
 	@echo "  make print-cmd  - print the single-run claude invocation"
 	@echo "Vars: MODEL=$(MODEL)  MAX_BUDGET=$(MAX_BUDGET)  RUNS=\"$(RUNS)\"  EXTRA_FLAGS="
 	@echo "claude binary: $(CLAUDE)"
@@ -96,6 +102,27 @@ run: check $(PROMPT)
 	echo "$(CURDIR)/$$log" > $(RUN_LOG_SIDECAR); \
 	echo "Running Claude ($(MODEL)); transcript -> $$log"; \
 	$(CLAUDE) $(CLAUDE_ARGS) < $(PROMPT) | tee "$$log"; \
+	sid=$$(node session-id.js "$$log"); \
+	[ -n "$$sid" ] && echo "$$sid" > $(SESSION_SIDECAR) && echo "session: $$sid"; \
+	echo "Done. Transcript: $$log"
+
+.PHONY: resume
+resume: check $(RESUME_PROMPT)
+	@sid="$(RESUME)$(ID)"; \
+	if [ -n "$(RUN)" ]; then \
+	  $(MAKE) -C ../mcp restore NAME=$(RUN); \
+	  $(MAKE) -C ../mcp build-solution >/dev/null 2>&1 || echo "warn: pre-build failed; agent must compile first"; \
+	  sid="$$(cat $(RUNS_DIR)/$(RUN)/.session-id 2>/dev/null)"; \
+	elif [ -z "$$sid" ]; then sid="$$(cat $(SESSION_SIDECAR) 2>/dev/null)"; fi; \
+	test -n "$$sid" || { echo "no session id — pass RUN=<tag>, ID=<session-id>, or run 'make run' first"; exit 2; }; \
+	mkdir -p $(LOG_DIR); ts=$$(date +%Y%m%d-%H%M%S); \
+	log=$(LOG_DIR)/resume-$$ts.jsonl; \
+	cp $(RESUME_PROMPT) $(LOG_DIR)/resume-$$ts.prompt.md; \
+	echo "$(CURDIR)/$$log" > $(RUN_LOG_SIDECAR); \
+	echo "Resuming session $$sid ($(MODEL)); transcript -> $$log"; \
+	$(CLAUDE) $(CLAUDE_ARGS) --resume $$sid < $(RESUME_PROMPT) | tee "$$log"; \
+	newsid=$$(node session-id.js "$$log"); \
+	[ -n "$$newsid" ] && echo "$$newsid" > $(SESSION_SIDECAR) && echo "session: $$newsid (resumed)"; \
 	echo "Done. Transcript: $$log"
 
 # Run several isolated runs in parallel and archive each to runs/<tag>/.

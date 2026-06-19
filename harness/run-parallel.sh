@@ -70,6 +70,8 @@ for i in "${!pids[@]}"; do
   [ -d "$w/replays" ] && cp -r "$w/replays" "$dest/replays"
   [ -f "$w/.counters.json" ] && cp "$w/.counters.json" "$dest/.counters.json"
   cp "$log" "$dest/transcript.jsonl" 2>/dev/null
+  sid="$(node session-id.js "$log" 2>/dev/null)"
+  [ -n "$sid" ] && echo "$sid" > "$dest/.session-id"
   # Render a human-readable transcript.md alongside the jsonl so every runs/<tag>/
   # matches mcp's `make save` output (jsonl + md). Non-fatal on failure.
   python3 jsonl_to_md.py "$dest/transcript.jsonl" "$dest/transcript.md" >/dev/null 2>&1 \

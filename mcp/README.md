@@ -41,7 +41,8 @@ replay is deterministic. It blocks until you Ctrl-C.
 ### Run state: reset / save / restore
 
 A *run* is the bot plus its artifacts: `solution/solution.cs`, the captured `replays/`,
-the `test.*.txt` stream logs, and the `.counters.json` budget. Manage them via the Makefile:
+the `test.*.txt` stream logs, the `.counters.json` budget, and the `.session-id` (the Claude
+session id, written by the harness and needed for `make resume`). Manage them via the Makefile:
 
 ```sh
 make reset                 # recover the clean base: restore baseline/solution.cs,
@@ -58,13 +59,15 @@ make list-runs             # list saved runs (with timestamp, counters, replay c
   build output. (It lives outside `solution/` so the `.csproj` never tries to compile two `Main`s.)
 - Snapshots live in the **shared central store** `RUNS_DIR` (default `../harness/runs/`,
   the same place the parallel-run flow archives to). Each `runs/<name>/` captures `solution.cs`,
-  `replays/`, the stream logs, the counters, and a `meta.txt`. `restore` overwrites the working
-  copies and clears build output, so run the `compile` tool (or `make build-solution`) after.
+  `replays/`, the stream logs, the counters, `.session-id` (if present), and a `meta.txt`.
+  `restore` overwrites the working copies (including `.session-id`) and clears build output, so
+  run the `compile` tool (or `make build-solution`) after.
   Override with `make save RUNS_DIR=... NAME=...` to use a different location.
 - **Auto-transcript bundling:** `make save NAME=x` auto-bundles the current run's transcript
   (`transcript.jsonl` + rendered `transcript.md`) using the path recorded in `.run-log` by
   the harness's `make run`; no `LOG=` parameter needed. If `.run-log` is absent or points
-  to a nonexistent file, save succeeds silently with no transcript files.
+  to a nonexistent file, save succeeds silently with no transcript files. `.session-id` is
+  saved (and restored) alongside `.run-log` — it is the handle for `make resume RUN=<name>`.
 
 ### Call budgets
 

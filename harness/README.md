@@ -17,10 +17,10 @@ A single `make run` works **directly** on `../mcp` (mutates its `solution.cs`).
 It writes a timestamped streaming-JSON transcript to `logs/run-<ts>.jsonl` (every message,
 tool call, and result) plus `logs/run-<ts>.prompt.md`. `make print-cmd` shows the invocation.
 
-At launch `make run` also records the transcript's absolute path to `../mcp/.run-log`
-(single line, overwritten each run). This lets `mcp`'s `make save NAME=<x>` auto-bundle
-the current run's transcript (`transcript.jsonl` + rendered `transcript.md`) with **no `LOG=`** —
-it reads the sidecar to find the log.
+At launch `make run` also records the transcript's absolute path to `../mcp/.run-log` and the
+session id to `../mcp/.session-id` (both single line, overwritten each run). `.run-log` lets
+`mcp`'s `make save NAME=<x>` auto-bundle the transcript with **no `LOG=`**; `.session-id` is
+the handle needed by `make resume`.
 
 ## Run (parallel, isolated)
 
@@ -50,6 +50,35 @@ make -C ../mcp replay REPLAY=../harness/runs/opus/replays/submit-002.json
 This same `runs/` directory is what `mcp`'s `make save` / `restore` / `list-runs`
 use (its `RUNS_DIR` points here), so there is a single source of truth for saved runs.
 
+## Resume a run
+
+`make resume` reattaches a prior Claude session (`claude --resume <session-id> -p`) so the
+model continues with its full conversation context intact — prior tool calls, reasoning, and
+results are all visible. The spec is **not** re-sent; only [`resume-prompt.md`](resume-prompt.md)
+is fed (a short nudge to re-orient and keep iterating). The `--max-budget-usd` resets per
+invocation; test/submit budgets carried over in `.counters.json` do not.
+
+Three forms:
+
+```sh
+# Restore a saved run's state AND its session id, then continue:
+make resume RUN=<tag>
+
+# Pass a session id directly (session must still exist in Claude's local store):
+make resume ID=<session-id>
+make resume RESUME=<session-id>
+
+# Continue whatever ran last (uses ../mcp/.session-id written by the prior make run):
+make resume
+```
+
+`MODEL` and `MAX_BUDGET` still apply (e.g. `make resume RUN=opus MODEL=opus MAX_BUDGET=20`).
+
+**Machine-local limitation:** Claude's session store lives at
+`~/.claude/projects/<cwd-hash>/` on the machine that ran the original session.
+`make resume` must be run from the same `harness/` directory on the same machine; the
+session id is not portable across machines.
+
 ## What it does
 
 - Assembles the start prompt from [`prompt-header.md`](prompt-header.md) (the mission/instructions) + the
@@ -72,6 +101,8 @@ use (its `RUNS_DIR` points here), so there is a single source of truth for saved
 | `RUNS` | `opus sonnet` | space-separated `<tag=model\|model>` list for `make parallel` |
 | `EXTRA_FLAGS` | – | extra claude flags, e.g. `--include-partial-messages` |
 | `CLAUDE` | auto | path to the `claude` binary (auto-detects PATH or the VS Code extension) |
+| `RUN` | – | `make resume`: restore this saved-run tag and resume its session |
+| `RESUME` / `ID` | – | `make resume`: explicit session id to resume (skips any state restore) |
 
 ## Notes
 
