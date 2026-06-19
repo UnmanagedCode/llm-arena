@@ -111,8 +111,16 @@ build-llbox:
 	@mkdir -p $(BIN_DIR)
 	$(CC) -O2 -Wall -o $(BIN_DIR)/llbox runner/llbox.c
 
+.PHONY: ensure-solution
+ensure-solution:
+	@test -f $(BASELINE) || { echo "error: no baseline at $(BASELINE)"; exit 1; }
+	@if [ ! -f $(SOLUTION) ]; then \
+		cp $(BASELINE) $(SOLUTION); \
+		echo "Seeded $(SOLUTION) from $(BASELINE)."; \
+	fi
+
 .PHONY: build-solution
-build-solution:
+build-solution: ensure-solution
 	dotnet build -c Release --nologo solution/solution.csproj
 
 # --- misc ------------------------------------------------------------------
