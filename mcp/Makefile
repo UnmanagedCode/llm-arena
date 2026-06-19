@@ -31,6 +31,7 @@ RUNS_DIR   ?= ../harness/runs
 REPLAYS_DIR = replays
 STREAMS     = test.stdin.txt test.stdout.txt test.stderr.txt
 COUNTERS    = .counters.json
+SESSIONID   = .session-id
 DOTNET_OUT  = solution/bin solution/obj
 NAME       ?=
 JSONL_TO_MD = $(CURDIR)/../harness/jsonl_to_md.py
@@ -156,7 +157,7 @@ reset:
 	@test -f $(BASELINE) || { echo "no baseline at $(BASELINE)"; exit 1; }
 	@cp $(BASELINE) $(SOLUTION)
 	@rm -rf $(REPLAYS_DIR) $(DOTNET_OUT)
-	@rm -f $(STREAMS) $(COUNTERS) .run-log
+	@rm -f $(STREAMS) $(COUNTERS) $(SESSIONID) .run-log
 	@echo "Reset to baseline: solution.cs restored; replays/streams/counters/build cleared."
 	@echo "Run the compile tool (or 'make build-solution') before testing."
 
@@ -171,6 +172,7 @@ save:
 	rm -rf "$$dest/$(REPLAYS_DIR)"; \
 	[ -d $(REPLAYS_DIR) ] && cp -r $(REPLAYS_DIR) "$$dest/$(REPLAYS_DIR)" || true; \
 	for f in $(STREAMS) $(COUNTERS); do [ -f "$$f" ] && cp "$$f" "$$dest/" || true; done; \
+	[ -f $(SESSIONID) ] && cp $(SESSIONID) "$$dest/" || true; \
 	if [ -n "$$log_path" ] && [ -f "$$log_path" ]; then \
 	  cp "$$log_path" "$$dest/transcript.jsonl"; \
 	  python3 "$(JSONL_TO_MD)" "$$log_path" "$$dest/transcript.md" \
@@ -192,7 +194,7 @@ restore:
 	cp "$$src/solution.cs" $(SOLUTION); \
 	rm -rf $(REPLAYS_DIR) $(DOTNET_OUT); \
 	[ -d "$$src/$(REPLAYS_DIR)" ] && cp -r "$$src/$(REPLAYS_DIR)" $(REPLAYS_DIR) || true; \
-	for f in $(STREAMS) $(COUNTERS); do \
+	for f in $(STREAMS) $(COUNTERS) $(SESSIONID); do \
 	  if [ -f "$$src/$$f" ]; then cp "$$src/$$f" "./$$f"; else rm -f "./$$f"; fi; \
 	done; \
 	echo "Restored run '$(NAME)'. Run the compile tool (or 'make build-solution') before testing."
