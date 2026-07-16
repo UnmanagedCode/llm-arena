@@ -24,6 +24,7 @@ help:
 	@echo "  make setup    - submodule init + install toolchains + build everything"
 	@echo "  make build    - build challenge engine + MCP server"
 	@echo "  make verify   - print toolchain versions"
+	@echo "  make web      - start the web control surface (Express, default PORT=8930)"
 	@echo "Subprojects: make -C harness ... | make -C mcp ... |"
 	@echo "             make -C $(CHALLENGE_DIR) -f $(CHALLENGE_MK) ..."
 
@@ -46,3 +47,9 @@ build:
 verify:
 	$(MAKE) -C $(CHALLENGE_DIR) -f $(CHALLENGE_MK) verify
 	$(MAKE) -C mcp verify
+
+# Thin alias for the web control surface (see web/README.md). Installs deps on
+# first run, then starts the Express server (honors PORT, default 8930).
+.PHONY: web
+web:
+	@cd web && { [ -d node_modules ] || npm install --no-fund --no-audit; } && npm start

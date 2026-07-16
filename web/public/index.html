@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>llm-arena</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header>
+    <h1>llm-arena</h1>
+    <nav id="tabs">
+      <button data-tab="start" class="active">Start</button>
+      <button data-tab="live">Live</button>
+      <button data-tab="history">History</button>
+      <button data-tab="build">Build&nbsp;/&nbsp;Status</button>
+    </nav>
+  </header>
+
+  <main>
+    <!-- START -->
+    <section id="tab-start" class="tab active">
+      <h2>Start a run</h2>
+      <form id="start-form" class="card">
+        <div class="row">
+          <label>Backend
+            <select name="backend" id="backend">
+              <option value="claude">claude</option>
+              <option value="ollama">ollama</option>
+            </select>
+          </label>
+          <label>Model
+            <input name="model" id="model" list="model-options" placeholder="sonnet" autocomplete="off" required />
+            <datalist id="model-options"></datalist>
+          </label>
+          <label>Tag
+            <input name="tag" id="tag" placeholder="my-run" pattern="[A-Za-z0-9._-]+" required />
+          </label>
+        </div>
+        <div class="row">
+          <label>MAX_BUDGET (USD)
+            <input name="maxBudget" type="number" step="0.01" min="0" placeholder="10" />
+          </label>
+          <label>ARENA_TEST_LIMIT
+            <input name="testLimit" type="number" min="0" placeholder="50" />
+          </label>
+          <label>ARENA_SUBMIT_LIMIT
+            <input name="submitLimit" type="number" min="0" placeholder="5" />
+          </label>
+        </div>
+        <div class="row">
+          <button type="submit" class="primary">Start run</button>
+          <span id="start-msg" class="msg"></span>
+        </div>
+      </form>
+
+      <details class="card" id="model-manager">
+        <summary>Manage claude model list</summary>
+        <ul id="model-list"></ul>
+        <div class="row">
+          <input id="new-model" placeholder="add a model id/alias" />
+          <button id="add-model">Add</button>
+        </div>
+      </details>
+    </section>
+
+    <!-- LIVE -->
+    <section id="tab-live" class="tab">
+      <h2>Live monitor</h2>
+      <div class="split">
+        <aside class="card">
+          <h3>Active runs</h3>
+          <ul id="active-runs" class="list"></ul>
+        </aside>
+        <div class="card grow">
+          <div class="row between">
+            <h3 id="live-title">No run selected</h3>
+            <button id="cancel-run" class="danger" hidden>Cancel</button>
+          </div>
+          <div id="live-status" class="badge"></div>
+          <div id="transcript" class="transcript"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- HISTORY -->
+    <section id="tab-history" class="tab">
+      <h2>History</h2>
+      <div id="history-list-view">
+        <table id="history-table">
+          <thead><tr>
+            <th>tag</th><th>backend</th><th>model</th><th>result</th>
+            <th>turns</th><th>cost</th><th>tests</th><th>submits</th><th>finished</th>
+          </tr></thead>
+          <tbody></tbody>
+        </table>
+        <p id="history-empty" class="msg" hidden>No archived runs yet.</p>
+      </div>
+
+      <div id="history-detail-view" hidden>
+        <button id="back-to-history" class="link">&larr; back</button>
+        <h3 id="detail-tag"></h3>
+        <div class="split">
+          <div class="card">
+            <h4>meta</h4>
+            <pre id="detail-meta"></pre>
+            <div class="row">
+              <button id="resume-run">Resume</button>
+              <button id="promote-run">Promote to working tree</button>
+              <button id="delete-run" class="danger">Delete</button>
+            </div>
+            <div id="detail-msg" class="msg"></div>
+            <h4>replays</h4>
+            <ul id="detail-replays" class="list"></ul>
+          </div>
+          <div class="card grow">
+            <nav class="subtabs">
+              <button data-sub="transcript" class="active">Transcript</button>
+              <button data-sub="solution">solution.cs</button>
+              <button data-sub="replay">Replay viewer</button>
+            </nav>
+            <div id="sub-transcript" class="subtab active"><div id="detail-transcript" class="transcript"></div></div>
+            <div id="sub-solution" class="subtab"><pre id="detail-solution" class="code"></pre></div>
+            <div id="sub-replay" class="subtab">
+              <p id="replay-hint" class="msg">Pick a replay on the left to launch the viewer.</p>
+              <iframe id="replay-frame" hidden></iframe>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BUILD / STATUS -->
+    <section id="tab-build" class="tab">
+      <h2>Build &amp; status</h2>
+      <div class="split">
+        <div class="card">
+          <div class="row between"><h3>Toolchain</h3><button id="refresh-status" class="link">refresh</button></div>
+          <ul id="toolchain" class="list"></ul>
+          <h3>Build state</h3>
+          <ul id="build-state" class="list"></ul>
+          <h3>ollama</h3>
+          <div id="ollama-state" class="badge"></div>
+        </div>
+        <div class="card grow">
+          <div class="row">
+            <button data-build="build">make build</button>
+            <button data-build="build-solution">build-solution</button>
+            <button data-build="build-runner">build-runner</button>
+            <button id="do-reset" class="danger">reset working tree</button>
+          </div>
+          <pre id="build-output" class="code output"></pre>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/app.js"></script>
+</body>
+</html>
