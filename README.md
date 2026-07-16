@@ -4,6 +4,8 @@ A testing harness that lets LLMs (Claude Code headless) autonomously develop gam
 for external programming challenges, fully sandboxed behind an MCP server, with every
 run logged, replayable, and archivable.
 
+(Migrated from `llm-arena-legacy` — full history, submodule, and build artifacts carried over as-is.)
+
 Current challenge: **SnakeBot** (CodinGame WinterChallenge2026-Exotec) — the agent
 iterates on a C# bot, compiles it, and plays headless games against a boss opponent.
 
