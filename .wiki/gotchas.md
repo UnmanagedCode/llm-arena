@@ -35,6 +35,16 @@ present up front. Budget for a real `make setup` to touch the network and take a
 minutes, and don't skip straight to `make build`/`make verify` on a fresh machine expecting them
 to succeed without it.
 
+## `make parallel` RUNS entries: only `claude:`/`ollama:` prefixes are backends
+
+The parallel-run entry grammar is `<tag>=<backend>:<model>` | `<tag>=<model>` | `<model>`, but the
+split on the first `:` fires **only when the leading segment is a known backend keyword**
+(`claude` or `ollama`). This is deliberate: ollama model tags themselves contain colons
+(`qwen3:8b`). So `t=ollama:qwen3:8b` → backend `ollama`, model `qwen3:8b`; but a bare
+`t=qwen3:8b` is model `qwen3:8b` on the **default** backend, not backend `qwen3`. If you want a
+non-default backend you must name it explicitly. The single parse point is the entry loop in
+`harness/run-parallel.sh`; the Makefile single-run path uses the separate `BACKEND=` var instead.
+
 ## Run-state budget counters are gitignored but physically present
 
 `mcp/.counters.json` (`{"test": N, "submit": N}`) and each `harness/runs/<tag>/.counters.json`

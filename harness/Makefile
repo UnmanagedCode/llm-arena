@@ -17,6 +17,8 @@ CLAUDE ?= $(shell command -v claude 2>/dev/null || \
 	ls /home/node/.vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude 2>/dev/null | sort -V | tail -1)
 
 MODEL       ?= sonnet
+# Launcher backend: claude | ollama
+BACKEND     ?= claude
 MAX_BUDGET  ?= 10
 EXTRA_FLAGS ?=
 
@@ -30,11 +32,12 @@ RUNS_DIR     = runs
 # current run's transcript without a LOG= argument (single line, abs path).
 RUN_LOG_SIDECAR = ../mcp/.run-log
 SESSION_SIDECAR = ../mcp/.session-id
+BACKEND_SIDECAR = ../mcp/.backend
 RESUME_PROMPT   = resume-prompt.md
 RESUME ?=
 ID     ?=
 RUN    ?=
-RUNS        ?= opus sonnet     # space-separated list of <tag=model|model> for `make parallel`
+RUNS        ?= opus sonnet     # space-separated <tag=[backend:]model | model> for `make parallel`
 
 # Built-in tools are limited to ToolSearch — the loader for the deferred MCP tools.
 # (`--tools ""` would strip ToolSearch too, leaving the MCP tools unreachable.)
@@ -56,6 +59,13 @@ CLAUDE_ARGS = -p \
 	--model $(MODEL) \
 	$(BUDGET_FLAG) $(EXTRA_FLAGS)
 
+# Launcher seam. claude: run the CLI directly. ollama: run the SAME argv under
+# `ollama launch claude` — it sets the localhost Anthropic-compatible endpoint/auth
+# and re-injects --model into the child (a harmless duplicate of the one already in
+# CLAUDE_ARGS); --yes skips the interactive confirm that would hang a piped headless
+# spawn. Localhost ollama only; nothing else changes.
+LAUNCH = $(if $(filter ollama,$(BACKEND)),ollama launch claude --model $(MODEL) --yes --,$(CLAUDE))
+
 .DEFAULT_GOAL := help
 
 .PHONY: help
@@ -63,14 +73,16 @@ help:
 	@echo "Targets:"
 	@echo "  make prompt     - build $(PROMPT) from $(HEADER) + $(SPEC)"
 	@echo "  make run        - run Claude headless (mutates ../mcp directly)"
-	@echo "  make parallel RUNS=\"opus sonnet a=opus\""
+	@echo "  make parallel RUNS=\"opus sonnet a=opus t=ollama:qwen3\""
 	@echo "                  - run several ISOLATED runs in parallel; archive to $(RUNS_DIR)/"
 	@echo "  make list-runs  - summarize archived runs in $(RUNS_DIR)/"
 	@echo "  make promote NAME=<tag>  - restore an archived run into the mcp working tree"
 	@echo "  make resume RUN=<tag>|ID=<session-id>  - resume a prior session (MODEL/MAX_BUDGET still apply)"
 	@echo "  make print-cmd  - print the single-run claude invocation"
-	@echo "Vars: MODEL=$(MODEL)  MAX_BUDGET=$(MAX_BUDGET)  RUNS=\"$(RUNS)\"  EXTRA_FLAGS="
+	@echo "  make test       - run the node meta/migration unit tests"
+	@echo "Vars: MODEL=$(MODEL)  BACKEND=$(BACKEND)  MAX_BUDGET=$(MAX_BUDGET)  RUNS=\"$(RUNS)\"  EXTRA_FLAGS="
 	@echo "claude binary: $(CLAUDE)"
+	@echo "launcher: $(LAUNCH)"
 
 # Assemble the start prompt: the mission/instructions header followed by the
 # full game spec, so the stored prompt always includes the current prompt.v4.md.
@@ -83,12 +95,15 @@ prompt: $(PROMPT)
 
 .PHONY: check
 check:
-	@test -n "$(CLAUDE)" || { echo "claude CLI not found (set CLAUDE=/path/to/claude)"; exit 1; }
+	@case "$(BACKEND)" in claude|ollama) ;; *) echo "BACKEND must be 'claude' or 'ollama' (got '$(BACKEND)')"; exit 2;; esac
+	@if [ "$(BACKEND)" = claude ]; then test -n "$(CLAUDE)" || { echo "claude CLI not found (set CLAUDE=/path/to/claude)"; exit 1; }; fi
 	@test -f ../mcp/server.js || { echo "../mcp/server.js missing — build mcp first"; exit 1; }
 
+# Print the exact launch argv (works for either backend without spending or even
+# having the binary installed — so an ollama flow can be verified offline).
 .PHONY: print-cmd
 print-cmd: check
-	@echo $(CLAUDE) $(CLAUDE_ARGS) "< $(PROMPT)"
+	@echo $(LAUNCH) $(CLAUDE_ARGS) "< $(PROMPT)"
 
 # Run Claude headless. The full streaming-JSON transcript (every message, tool
 # call, and tool result) is teed to a timestamped log under logs/, alongside a
@@ -96,18 +111,21 @@ print-cmd: check
 .PHONY: run
 run: check $(PROMPT)
 	@mkdir -p $(LOG_DIR)
+	@[ "$(BACKEND)" != ollama ] || command -v ollama >/dev/null || { echo "ollama not found (needed for BACKEND=ollama)"; exit 1; }
 	@ts=$$(date +%Y%m%d-%H%M%S); \
 	log=$(LOG_DIR)/run-$$ts.jsonl; \
 	cp $(PROMPT) $(LOG_DIR)/run-$$ts.prompt.md; \
 	echo "$(CURDIR)/$$log" > $(RUN_LOG_SIDECAR); \
-	echo "Running Claude ($(MODEL)); transcript -> $$log"; \
-	$(CLAUDE) $(CLAUDE_ARGS) < $(PROMPT) | tee "$$log"; \
+	echo "$(BACKEND)" > $(BACKEND_SIDECAR); \
+	echo "Running [$(BACKEND)] ($(MODEL)); transcript -> $$log"; \
+	$(LAUNCH) $(CLAUDE_ARGS) < $(PROMPT) | tee "$$log"; \
 	sid=$$(node session-id.js "$$log"); \
 	[ -n "$$sid" ] && echo "$$sid" > $(SESSION_SIDECAR) && echo "session: $$sid"; \
 	echo "Done. Transcript: $$log"
 
 .PHONY: resume
 resume: check $(RESUME_PROMPT)
+	@[ "$(BACKEND)" != ollama ] || command -v ollama >/dev/null || { echo "ollama not found (needed for BACKEND=ollama)"; exit 1; }
 	@sid="$(RESUME)$(ID)"; \
 	if [ -n "$(RUN)" ]; then \
 	  $(MAKE) -C ../mcp restore NAME=$(RUN); \
@@ -119,8 +137,9 @@ resume: check $(RESUME_PROMPT)
 	log=$(LOG_DIR)/resume-$$ts.jsonl; \
 	cp $(RESUME_PROMPT) $(LOG_DIR)/resume-$$ts.prompt.md; \
 	echo "$(CURDIR)/$$log" > $(RUN_LOG_SIDECAR); \
-	echo "Resuming session $$sid ($(MODEL)); transcript -> $$log"; \
-	$(CLAUDE) $(CLAUDE_ARGS) --resume $$sid < $(RESUME_PROMPT) | tee "$$log"; \
+	echo "$(BACKEND)" > $(BACKEND_SIDECAR); \
+	echo "Resuming session $$sid [$(BACKEND)] ($(MODEL)); transcript -> $$log"; \
+	$(LAUNCH) $(CLAUDE_ARGS) --resume $$sid < $(RESUME_PROMPT) | tee "$$log"; \
 	newsid=$$(node session-id.js "$$log"); \
 	[ -n "$$newsid" ] && echo "$$newsid" > $(SESSION_SIDECAR) && echo "session: $$newsid (resumed)"; \
 	echo "Done. Transcript: $$log"
@@ -130,7 +149,7 @@ resume: check $(RESUME_PROMPT)
 # never share solution.cs / replays / counters / build output.
 .PHONY: parallel
 parallel: check $(PROMPT)
-	@MAX_BUDGET="$(MAX_BUDGET)" CLAUDE="$(CLAUDE)" ./run-parallel.sh $(RUNS)
+	@MAX_BUDGET="$(MAX_BUDGET)" CLAUDE="$(CLAUDE)" BACKEND="$(BACKEND)" ./run-parallel.sh $(RUNS)
 
 # Summarize every archived run (the single central store).
 .PHONY: list-runs
@@ -148,3 +167,8 @@ list-runs:
 promote:
 	@test -n "$(NAME)" || { echo "usage: make promote NAME=<tag>"; exit 2; }
 	@$(MAKE) -C ../mcp restore NAME=$(NAME)
+
+# Node unit tests for the meta.json/meta.txt emitter and legacy migration.
+.PHONY: test
+test:
+	@node --test
