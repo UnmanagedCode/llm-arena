@@ -1,33 +1,140 @@
 #!/usr/bin/env node
-// Summarize a Claude run transcript (stream-json .jsonl) into a few lines.
-// Usage: node summarize.js <transcript.jsonl>
+// Single source of truth for run metadata: parse a stream-json transcript and
+// render BOTH the human `meta.txt` and the machine-readable `meta.json` that the
+// archive tooling (run-parallel.sh, mcp `make save`) and the web app consume.
+//
+// Library:
+//   parseTranscript(path)   -> transcript-derived fields (nulls if unreadable)
+//   buildMeta(opts)         -> full meta object (transcript + launcher fields + counters)
+//   renderText(meta)        -> the human meta.txt body
+//   writeMeta(dest, opts)   -> writes <dest>/meta.json AND <dest>/meta.txt
+// CLI (backward compatible): `node summarize.js <transcript.jsonl>` prints meta.txt.
 const fs = require('fs')
-const path = process.argv[2]
-if (!path) { console.error('usage: summarize.js <transcript.jsonl>'); process.exit(2) }
+const path = require('path')
 
-let lines = []
-try { lines = fs.readFileSync(path, 'utf8').split('\n').filter((x) => x.trim()) } catch { console.log('(no transcript)'); process.exit(0) }
-
-let model = '?', res = null, sid = ''
-const tools = {}
-const tests = [], submits = []
-for (const l of lines) {
-  let m; try { m = JSON.parse(l) } catch { continue }
-  if (m.type === 'system' && m.subtype === 'init') { model = m.model; if (m.session_id) sid = m.session_id }
-  if (m.type === 'assistant') for (const b of m.message?.content || []) if (b.type === 'tool_use') tools[b.name] = (tools[b.name] || 0) + 1
-  if (m.type === 'user') for (const b of m.message?.content || []) if (b.type === 'tool_result') {
-    const t = typeof b.content === 'string' ? b.content : (b.content || []).map((x) => x.text || '').join('')
-    if (/Game: Solution vs/.test(t)) {
-      const s = (t.match(/Scores[^\n]*/) || [''])[0].replace(/Scores\s*—\s*/, '')
-      ;(t.includes('submit calls') ? submits : tests).push(s)
-    }
-  }
-  if (m.type === 'result') res = m
+function emptyGames() {
+  return { count: 0, scores: [], last: null }
 }
-const shortTools = Object.entries(tools).map(([k, v]) => `${k.replace('mcp__arena__', '')}:${v}`).join(' ')
-console.log(`model: ${model}`)
-if (res) console.log(`result: ${res.subtype} | turns: ${res.num_turns} | cost_usd: ${Number(res.total_cost_usd || 0).toFixed(2)} | ${Math.round((res.duration_ms || 0) / 1000)}s`)
-console.log(`tools: ${shortTools}`)
-if (tests.length) console.log(`tests (${tests.length}), last: ${tests.slice(-1)[0]}`)
-if (submits.length) console.log(`submits (${submits.length}): ${submits.join('  ||  ')}`)
-if (sid) console.log(`session: ${sid}`)
+
+function games(scores) {
+  return { count: scores.length, scores, last: scores.length ? scores[scores.length - 1] : null }
+}
+
+// Parse a Claude stream-json transcript. Missing/unreadable file → all-null shape
+// (so callers can still emit a meta.json for a run with no transcript).
+function parseTranscript(transcriptPath) {
+  let lines
+  try {
+    lines = fs.readFileSync(transcriptPath, 'utf8').split('\n').filter((x) => x.trim())
+  } catch {
+    return { model: null, session_id: null, result: null, tools: {}, tests: emptyGames(), submits: emptyGames() }
+  }
+
+  let model = null, sid = null, res = null
+  const tools = {}
+  const testScores = [], submitScores = []
+  for (const l of lines) {
+    let m
+    try { m = JSON.parse(l) } catch { continue }
+    if (m.type === 'system' && m.subtype === 'init') {
+      if (m.model) model = m.model
+      if (m.session_id) sid = m.session_id
+    }
+    if (m.type === 'assistant') for (const b of m.message?.content || []) if (b.type === 'tool_use') {
+      const name = b.name.replace('mcp__arena__', '')
+      tools[name] = (tools[name] || 0) + 1
+    }
+    if (m.type === 'user') for (const b of m.message?.content || []) if (b.type === 'tool_result') {
+      const t = typeof b.content === 'string' ? b.content : (b.content || []).map((x) => x.text || '').join('')
+      if (/Game: Solution vs/.test(t)) {
+        const s = (t.match(/Scores[^\n]*/) || [''])[0].replace(/Scores\s*—\s*/, '')
+        ;(t.includes('submit calls') ? submitScores : testScores).push(s)
+      }
+    }
+    if (m.type === 'result') res = m
+  }
+
+  const result = res ? {
+    subtype: res.subtype ?? null,
+    num_turns: res.num_turns ?? null,
+    cost_usd: res.total_cost_usd != null ? Number(Number(res.total_cost_usd).toFixed(4)) : null,
+    duration_s: res.duration_ms != null ? Math.round(res.duration_ms / 1000) : null,
+  } : null
+
+  return { model, session_id: sid, result, tools, tests: games(testScores), submits: games(submitScores) }
+}
+
+function readCounters(countersPath) {
+  if (!countersPath) return null
+  try { return JSON.parse(fs.readFileSync(countersPath, 'utf8')) } catch { return null }
+}
+
+// Subtract `s` seconds from an ISO-8601 UTC timestamp, returning ISO (no millis).
+function subtractSeconds(iso, s) {
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return null
+  return new Date(ms - s * 1000).toISOString().replace(/\.\d{3}Z$/, 'Z')
+}
+
+// Assemble the full run-metadata object. Launcher-supplied fields (tag/model/
+// backend/started/finished) win over transcript-derived ones; `started` is
+// derived from finished − duration when not supplied and duration is known.
+function buildMeta(opts = {}) {
+  const t = parseTranscript(opts.transcript)
+  const finished = opts.finished || null
+  let started = opts.started || null
+  if (!started && finished && t.result && t.result.duration_s != null) {
+    started = subtractSeconds(finished, t.result.duration_s)
+  }
+  return {
+    tag: opts.tag || null,
+    model: opts.model || t.model || null,
+    backend: opts.backend || 'claude',
+    started: started || null,
+    finished,
+    result: t.result ? t.result.subtype : null,
+    num_turns: t.result ? t.result.num_turns : null,
+    cost_usd: t.result ? t.result.cost_usd : null,
+    duration_s: t.result ? t.result.duration_s : null,
+    tools: t.tools,
+    tests: t.tests,
+    submits: t.submits,
+    counters: readCounters(opts.countersPath),
+    session_id: t.session_id,
+  }
+}
+
+// Render the human-readable meta.txt body from a meta object.
+function renderText(meta) {
+  const out = []
+  if (meta.tag) out.push(`tag: ${meta.tag}`)
+  out.push(`model: ${meta.model || '?'}`)
+  out.push(`backend: ${meta.backend}`)
+  if (meta.finished) out.push(`saved: ${meta.finished}`)
+  if (meta.result || meta.num_turns != null) {
+    const cost = meta.cost_usd != null ? Number(meta.cost_usd).toFixed(2) : '?'
+    out.push(`result: ${meta.result ?? '?'} | turns: ${meta.num_turns ?? '?'} | cost_usd: ${cost} | ${meta.duration_s ?? '?'}s`)
+  }
+  out.push(`tools: ${Object.entries(meta.tools).map(([k, v]) => `${k}:${v}`).join(' ')}`)
+  if (meta.tests.count) out.push(`tests (${meta.tests.count}), last: ${meta.tests.last}`)
+  if (meta.submits.count) out.push(`submits (${meta.submits.count}): ${meta.submits.scores.join('  ||  ')}`)
+  if (meta.counters) out.push(`counters: ${JSON.stringify(meta.counters)}`)
+  if (meta.session_id) out.push(`session: ${meta.session_id}`)
+  return out.join('\n') + '\n'
+}
+
+// Write both meta.json and meta.txt into `dest` from a single built meta object.
+function writeMeta(dest, opts = {}) {
+  const meta = buildMeta(opts)
+  fs.writeFileSync(path.join(dest, 'meta.json'), JSON.stringify(meta, null, 2) + '\n')
+  fs.writeFileSync(path.join(dest, 'meta.txt'), renderText(meta))
+  return meta
+}
+
+module.exports = { parseTranscript, buildMeta, renderText, writeMeta }
+
+if (require.main === module) {
+  const p = process.argv[2]
+  if (!p) { console.error('usage: summarize.js <transcript.jsonl>'); process.exit(2) }
+  process.stdout.write(renderText(buildMeta({ transcript: p })))
+}

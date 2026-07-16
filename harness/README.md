@@ -8,10 +8,17 @@ MCP tools, with the entire session logged.
 
 ```sh
 cd harness
-make run                 # default model sonnet
-make run MODEL=opus      # stronger model
-make prompt              # (re)build start-prompt.md without running
+make run                             # default model sonnet, backend claude
+make run MODEL=opus                  # stronger model
+make run BACKEND=ollama MODEL=qwen3  # run the same argv under localhost ollama
+make prompt                          # (re)build start-prompt.md without running
 ```
+
+`BACKEND=claude` (default) runs the claude CLI directly; `BACKEND=ollama` runs the identical argv
+under `ollama launch claude --model <M> --yes --` (localhost Anthropic-compatible endpoint). See the
+launcher seam in [`.wiki/harness-adapter.md`](../.wiki/harness-adapter.md). `make print-cmd
+[BACKEND=… MODEL=…]` shows the exact argv for either backend without spending or requiring the
+binary — the offline verification path.
 
 A single `make run` works **directly** on `../mcp` (mutates its `solution.cs`).
 It writes a timestamped streaming-JSON transcript to `logs/run-<ts>.jsonl` (every message,
@@ -25,10 +32,16 @@ the handle needed by `make resume`.
 ## Run (parallel, isolated)
 
 ```sh
-make parallel RUNS="opus sonnet"        # one isolated run per model
-make parallel RUNS="a=opus b=opus"      # explicit tags (e.g. repeats of one model)
+make parallel RUNS="opus sonnet"           # one isolated run per model
+make parallel RUNS="a=opus b=opus"         # explicit tags (e.g. repeats of one model)
+make parallel RUNS="o=opus q=ollama:qwen3" # per-run backend
 make parallel RUNS="opus sonnet" MAX_BUDGET=20
 ```
+
+Each `RUNS` entry is `<tag>=<backend>:<model>` | `<tag>=<model>` | `<model>`, where `<backend>` is
+`claude` or `ollama` (default: the `BACKEND` var, else claude). The `<backend>:` prefix is only
+recognized for those keywords, so colon-bearing ollama model tags survive (`t=ollama:qwen3:8b` →
+backend `ollama`, model `qwen3:8b`).
 
 Each run gets its **own copy** of `../mcp` under `.work/<tag>/`, so they never share
 `solution.cs`, replays, counters, or build output (they share only the read-only
@@ -39,12 +52,16 @@ challenge engine, passed via `ARENA_CHALLENGE_DIR`). Per-run transcripts go to
 ## Saved runs (one central store)
 
 All completed runs live in **`runs/<tag>/`** — each containing `solution.cs`, `replays/`,
-`.counters.json`, the `transcript.jsonl`, the `prompt.md`, and a `meta.txt` summary.
+`.counters.json`, `.session-id`, `.backend`, the `transcript.jsonl` + `transcript.md`, `prompt.md`,
+and both a human `meta.txt` and a machine-readable `meta.json` summary. Both are rendered from one
+code path ([`summarize.js`](summarize.js) → [`write-meta.js`](write-meta.js)); the `meta.json`
+schema is the web-app/history contract (see [`.wiki/harness-adapter.md`](../.wiki/harness-adapter.md)).
 
 ```sh
 make list-runs              # summarize every archived run
 make promote NAME=opus      # restore a run into the mcp working tree
 make -C ../mcp replay REPLAY=../harness/runs/opus/replays/submit-002.json
+node migrate-meta.js runs   # backfill meta.json into legacy archives (idempotent; --force to rewrite)
 ```
 
 This same `runs/` directory is what `mcp`'s `make save` / `restore` / `list-runs`
@@ -97,8 +114,9 @@ session id is not portable across machines.
 | Var | Default | Meaning |
 |-----|---------|---------|
 | `MODEL` | `sonnet` | `--model` (e.g. `opus`) |
+| `BACKEND` | `claude` | launcher backend: `claude` (direct CLI) or `ollama` (`ollama launch claude`) |
 | `MAX_BUDGET` | `10` | `--max-budget-usd` circuit-breaker; set empty to disable |
-| `RUNS` | `opus sonnet` | space-separated `<tag=model\|model>` list for `make parallel` |
+| `RUNS` | `opus sonnet` | space-separated `<tag=[backend:]model\|model>` list for `make parallel` |
 | `EXTRA_FLAGS` | – | extra claude flags, e.g. `--include-partial-messages` |
 | `CLAUDE` | auto | path to the `claude` binary (auto-detects PATH or the VS Code extension) |
 | `RUN` | – | `make resume`: restore this saved-run tag and resume its session |

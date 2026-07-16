@@ -1,0 +1,8 @@
+{
+  "name": "llm-arena-harness",
+  "private": true,
+  "description": "Headless run driver + run-metadata tooling (CommonJS scripts).",
+  "scripts": {
+    "test": "node --test"
+  }
+}

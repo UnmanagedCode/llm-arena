@@ -32,9 +32,11 @@ REPLAYS_DIR = replays
 STREAMS     = test.stdin.txt test.stdout.txt test.stderr.txt
 COUNTERS    = .counters.json
 SESSIONID   = .session-id
+BACKEND_FILE = .backend
 DOTNET_OUT  = solution/bin solution/obj
 NAME       ?=
 JSONL_TO_MD = $(CURDIR)/../harness/jsonl_to_md.py
+WRITE_META  = $(CURDIR)/../harness/write-meta.js
 
 .DEFAULT_GOAL := help
 
@@ -157,7 +159,7 @@ reset:
 	@test -f $(BASELINE) || { echo "no baseline at $(BASELINE)"; exit 1; }
 	@cp $(BASELINE) $(SOLUTION)
 	@rm -rf $(REPLAYS_DIR) $(DOTNET_OUT)
-	@rm -f $(STREAMS) $(COUNTERS) $(SESSIONID) .run-log
+	@rm -f $(STREAMS) $(COUNTERS) $(SESSIONID) $(BACKEND_FILE) .run-log
 	@echo "Reset to baseline: solution.cs restored; replays/streams/counters/build cleared."
 	@echo "Run the compile tool (or 'make build-solution') before testing."
 
@@ -173,16 +175,17 @@ save:
 	[ -d $(REPLAYS_DIR) ] && cp -r $(REPLAYS_DIR) "$$dest/$(REPLAYS_DIR)" || true; \
 	for f in $(STREAMS) $(COUNTERS); do [ -f "$$f" ] && cp "$$f" "$$dest/" || true; done; \
 	[ -f $(SESSIONID) ] && cp $(SESSIONID) "$$dest/" || true; \
+	[ -f $(BACKEND_FILE) ] && cp $(BACKEND_FILE) "$$dest/" || true; \
 	if [ -n "$$log_path" ] && [ -f "$$log_path" ]; then \
 	  cp "$$log_path" "$$dest/transcript.jsonl"; \
 	  python3 "$(JSONL_TO_MD)" "$$log_path" "$$dest/transcript.md" \
 	    || echo "WARNING: jsonl_to_md.py failed — transcript.md not generated"; \
 	fi; \
-	{ echo "saved $$(date -u +%Y-%m-%dT%H:%M:%SZ)"; \
-	  echo "counters: $$( [ -f $(COUNTERS) ] && cat $(COUNTERS) | tr -d '\n' || echo none )"; \
-	  echo "replays: $$( ls $$dest/$(REPLAYS_DIR) 2>/dev/null | wc -l | tr -d ' ' )"; \
-	  if [ -n "$$log_path" ] && [ -f "$$log_path" ]; then echo "transcript: transcript.jsonl + transcript.md"; fi; \
-	} > "$$dest/meta.txt"; \
+	node "$(WRITE_META)" "$$dest/transcript.jsonl" "$$dest" \
+	  --tag "$(NAME)" \
+	  --backend "$$( [ -f $(BACKEND_FILE) ] && cat $(BACKEND_FILE) || echo claude )" \
+	  --finished "$$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+	  --counters "$(COUNTERS)"; \
 	echo "Saved run '$(NAME)' -> $$dest"; cat "$$dest/meta.txt" | sed 's/^/  /'
 
 # Restore a saved run into the working tree (overwrites current solution/replays/
