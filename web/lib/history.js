@@ -17,10 +17,11 @@ function runDir(tag) {
 }
 
 function readMeta(tag) {
+  const p = path.join(runDir(tag), 'meta.json') // runDir validates tag; let that throw
   try {
-    return JSON.parse(fs.readFileSync(path.join(runDir(tag), 'meta.json'), 'utf8'))
+    return JSON.parse(fs.readFileSync(p, 'utf8'))
   } catch {
-    return null
+    return null // tolerate a missing/corrupt meta.json only
   }
 }
 
@@ -69,16 +70,18 @@ function replayPath(tag, file) {
 }
 
 function readSolution(tag) {
+  const p = path.join(runDir(tag), 'solution.cs')
   try {
-    return fs.readFileSync(path.join(runDir(tag), 'solution.cs'), 'utf8')
+    return fs.readFileSync(p, 'utf8')
   } catch {
     throw new HttpError(404, `no solution.cs for run '${tag}'`)
   }
 }
 
 function transcriptBlocks(tag) {
+  const p = path.join(runDir(tag), 'transcript.jsonl')
   try {
-    return parseRecords(fs.readFileSync(path.join(runDir(tag), 'transcript.jsonl'), 'utf8'))
+    return parseRecords(fs.readFileSync(p, 'utf8'))
   } catch {
     throw new HttpError(404, `no transcript for run '${tag}'`)
   }

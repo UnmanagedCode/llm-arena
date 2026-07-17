@@ -53,8 +53,9 @@ case "$BACKEND" in claude|ollama) ;; *) echo "unknown backend '$BACKEND' (use cl
 [ -f "$MCP_SRC/server.js" ] || { echo "mcp server not found at $MCP_SRC"; exit 1; }
 
 if [ -n "$RESUME_SID" ]; then PROMPT="${PROMPT:-resume-prompt.md}"; else PROMPT="${PROMPT:-start-prompt.md}"; fi
-# Build start-prompt.md on demand for fresh runs (resume-prompt.md is checked in).
-[ -n "$RESUME_SID" ] || make -s prompt >/dev/null 2>&1 || true
+# (Re)build the default start prompt from header+spec; skip when a PROMPT was
+# supplied (e.g. tests) or when resuming (resume-prompt.md is checked in).
+[ "$PROMPT" = start-prompt.md ] && make -s prompt >/dev/null 2>&1 || true
 [ -f "$PROMPT" ] || { echo "prompt file '$PROMPT' missing"; exit 1; }
 
 ALLOWED="ToolSearch mcp__arena__read mcp__arena__rgrep mcp__arena__write mcp__arena__edit mcp__arena__compile mcp__arena__test mcp__arena__submit mcp__arena__bash"
