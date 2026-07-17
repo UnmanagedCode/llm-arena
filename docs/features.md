@@ -1,0 +1,35 @@
+# Features
+
+User-facing capabilities. Two surfaces develop the SnakeBot: the **arena MCP tools**
+(driven by the agent) and the **web control surface** (driven by a human).
+
+## Arena MCP tools
+
+`read`, `rgrep`, `write`, `edit`, `compile`, `test`, `submit`, `bash` — see
+[mcp/README.md](../mcp/README.md) for parameters and budgets.
+
+## Web control surface (`web/`)
+
+The complete day-to-day control surface — no shell/Makefile needed for normal use.
+Start it with `make web` (default http://localhost:8930). Tabs:
+
+- **Start a run** — backend `claude`/`ollama`; model (curated editable combobox for claude;
+  live ollama tags); `tag`; `MAX_BUDGET`, `ARENA_TEST_LIMIT`, `ARENA_SUBMIT_LIMIT`.
+  Multiple runs run concurrently, each in an isolated copy of `mcp/`.
+- **Live monitor** — per-run live transcript (assistant text, tool calls, tool results,
+  extracted game scores) streamed as the run progresses; **Cancel** stops a run cleanly.
+- **History** — every archived run (`harness/runs/*/meta.json`): tag, backend, model, result,
+  turns, cost, test/submit scores, finished time. Detail: full meta, rendered transcript,
+  `solution.cs`, replay list.
+- **Run management** (from a run's detail) — **Resume** (continues the session in a fresh
+  isolated copy), **Promote** (restore the archive into the shared `mcp/` working tree),
+  **Delete** (with confirmation). Working-tree **Reset** lives on Build/Status.
+- **Replays** — launch any archived replay in the CodinGame viewer (iframed). One at a time.
+- **Build / Status** — toolchain versions (dotnet/java/node), engine+solution build state,
+  ollama reachability + tag count; buttons to rebuild targets and reset the working tree,
+  with streamed output.
+
+Cancel behavior: a cancelled run is **partial-archived** (whatever `solution.cs`, replays,
+and transcript exist at kill time; `meta.result` is null).
+
+Out of scope by decision: usage/credits tracking.
