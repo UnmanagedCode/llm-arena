@@ -1,0 +1,95 @@
+// Live-run registry. Spawns harness/run-one.sh (the single source of truth for
+// isolation + archive) as a detached process group so a run can be cancelled
+// cleanly, and tracks status. Streaming of the transcript is in stream.js.
+const { spawn } = require('child_process')
+const { EventEmitter } = require('events')
+const fs = require('fs')
+const path = require('path')
+const pathsFn = require('./paths')
+const { HttpError } = require('./errors')
+const history = require('./history')
+
+const runs = new Map() // tag -> record
+const bus = new EventEmitter()
+bus.setMaxListeners(0)
+
+function stamp() {
+  return new Date().toISOString().replace(/[:.]/g, '').replace('T', '-').slice(0, 15)
+}
+
+// Start a fresh run, or (with resumeSid) a resume that restores the run's own
+// archive into its isolated copy — never the shared mcp tree.
+function start(opts) {
+  const P = pathsFn()
+  const tag = history.safeTag(opts.tag)
+  const cur = runs.get(tag)
+  if (cur && cur.status === 'running') throw new HttpError(409, `run '${tag}' is already active`)
+  const model = String(opts.model || '').trim()
+  if (!model) throw new HttpError(400, 'model is required')
+  const backend = opts.backend || 'claude'
+  if (!['claude', 'ollama'].includes(backend)) throw new HttpError(400, `invalid backend '${backend}'`)
+
+  fs.mkdirSync(P.LOGS_DIR, { recursive: true })
+  const logPath = path.join(P.LOGS_DIR, `web-${stamp()}-${tag}.jsonl`)
+  const env = {
+    ...process.env,
+    TAG: tag, MODEL: model, BACKEND: backend, LOG: logPath,
+    MCP_SRC: P.MCP_DIR, CHALLENGE_DIR: P.CHALLENGE_DIR, RUNS_DIR: P.RUNS_DIR, WORK_ROOT: P.WORK_ROOT,
+  }
+  if (opts.maxBudget != null && opts.maxBudget !== '') env.MAX_BUDGET = String(opts.maxBudget)
+  if (opts.testLimit != null && opts.testLimit !== '') env.ARENA_TEST_LIMIT = String(opts.testLimit)
+  if (opts.submitLimit != null && opts.submitLimit !== '') env.ARENA_SUBMIT_LIMIT = String(opts.submitLimit)
+  if (P.CLAUDE) env.CLAUDE = P.CLAUDE
+  if (opts.resumeSid) env.RESUME_SID = opts.resumeSid
+
+  const child = spawn('bash', [P.RUN_ONE], { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  const rec = {
+    tag, model, backend, logPath, pid: child.pid, status: 'running',
+    startedAt: new Date().toISOString(), resume: !!opts.resumeSid, output: [], child,
+  }
+  runs.set(tag, rec)
+
+  const cap = (b) => {
+    const text = b.toString()
+    rec.output.push(text)
+    if (rec.output.length > 300) rec.output.shift()
+    bus.emit(`log:${tag}`, text)
+  }
+  child.stdout.on('data', cap)
+  child.stderr.on('data', cap)
+  child.on('exit', (code, signal) => {
+    rec.status = (signal === 'SIGTERM' || signal === 'SIGKILL' || code === 143) ? 'cancelled'
+      : code === 0 ? 'done' : 'failed'
+    rec.exitCode = code
+    rec.child = null
+    bus.emit(`status:${tag}`, rec.status)
+  })
+  child.on('error', (e) => {
+    rec.status = 'failed'
+    rec.error = e.message
+    rec.child = null
+    bus.emit(`status:${tag}`, rec.status)
+  })
+  return pub(rec)
+}
+
+function cancel(tag) {
+  const rec = runs.get(history.safeTag(tag))
+  if (!rec || rec.status !== 'running') throw new HttpError(404, `no active run '${tag}'`)
+  try { process.kill(-rec.pid, 'SIGTERM') } catch { try { process.kill(rec.pid, 'SIGTERM') } catch { /* gone */ } }
+  return { tag, status: 'cancelling' }
+}
+
+function pub(r) {
+  return {
+    tag: r.tag, model: r.model, backend: r.backend, status: r.status,
+    startedAt: r.startedAt, resume: r.resume, pid: r.pid, logPath: r.logPath,
+    exitCode: r.exitCode ?? null, error: r.error ?? null,
+  }
+}
+
+function listActive() { return [...runs.values()].filter((r) => r.status === 'running').map(pub) }
+function getRecord(tag) { return runs.get(tag) || null }
+function get(tag) { const r = runs.get(tag); return r ? pub(r) : null }
+
+module.exports = { start, cancel, listActive, get, getRecord, bus }

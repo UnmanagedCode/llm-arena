@@ -1,0 +1,59 @@
+# Protocol
+
+Interface contracts. The archive/meta contracts are in
+[.wiki/harness-adapter.md](../.wiki/harness-adapter.md); this file covers the **web HTTP API**.
+
+## Web HTTP API (`web/server.js`, base `/api`)
+
+JSON in/out unless noted. Errors: `{ "error": "<message>" }` with an HTTP status
+(`400` bad input, `404` not found, `409` tag already active, `422` not resumable, `502/504`
+replay failed, `500` otherwise).
+
+### Runs
+| Method + path | Body | Result |
+|---|---|---|
+| `POST /api/runs` | `{backend,model,tag,maxBudget?,testLimit?,submitLimit?}` | `201 {tag,status,...}` starts a run |
+| `GET /api/runs/active` | — | `[{tag,model,backend,status,...}]` |
+| `POST /api/runs/:tag/cancel` | — | `{tag,status:"cancelling"}` (kills the process group) |
+| `POST /api/runs/:tag/resume` | `{model?,backend?,maxBudget?}` | `201 {tag,...}` resume (restores archive into the isolated copy) |
+| `GET /api/runs/:tag/stream` | — | **SSE**; events below |
+
+`GET /api/runs/:tag/stream` SSE events:
+- `run` `{tag,model,backend,status}` — once on connect
+- `blocks` `[<transcript block>]` — parsed transcript blocks as lines arrive
+- `log` `"<text>"` — run-one.sh progress lines
+- `status` `"running"|"done"|"cancelled"|"failed"`
+- `end` `{status}` — stream closing
+
+Transcript block shapes (from `harness/render-transcript.js`): `session-start`, `thinking`,
+`assistant-text`, `user-text`, `tool-call {name,input}`, `tool-result {name,isError,body,score?}`,
+`result {subtype,numTurns,costUsd,durationMs}`.
+
+### History
+| Method + path | Result |
+|---|---|
+| `GET /api/history` | `[meta + {hasReplays}]`, newest `finished` first (empty dir → `[]`) |
+| `GET /api/history/:tag` | `meta + {replays[],hasSolution,hasTranscript}` |
+| `GET /api/history/:tag/transcript` | `[<block>]` |
+| `GET /api/history/:tag/solution` | `text/plain` solution.cs |
+| `GET /api/history/:tag/replays` | `["test-001.json",...]` |
+| `DELETE /api/history/:tag` | `{tag,deleted:true}` |
+
+`meta` is the object at [.wiki/harness-adapter.md](../.wiki/harness-adapter.md) — read from
+`runs/<tag>/meta.json`, never re-parsed. `tag` must match `[A-Za-z0-9._-]+`.
+
+### Replay / status / config / manage
+| Method + path | Body | Result |
+|---|---|---|
+| `POST /api/replay` | `{tag,file}` | `{tag,file,port,url,pid}` (stops any previous) |
+| `POST /api/replay/stop` | — | `{stopped}` |
+| `GET /api/replay/status` | — | `{tag,file,port,url,pid}` or `null` |
+| `GET /api/status` | — | `{toolchain[],build{...},ollama{reachable,count,models}}` |
+| `GET /api/config/models` | — | `{claude:[...]}` |
+| `PUT /api/config/models` | `{add?}` / `{remove?}` | `{claude:[...]}` |
+| `POST /api/build` | `{target}` | **chunked text/plain** build output (`build`, `build-solution`, `build-runner`, `build-llbox`, `npm-install`) |
+| `POST /api/manage/reset` | — | **chunked text/plain** `make -C mcp reset` output |
+| `POST /api/manage/promote` | `{tag}` | **chunked text/plain** `make -C harness promote` output |
+
+The build/manage endpoints stream the child process's stdout/stderr as chunked text; the
+client reads it incrementally (not SSE).

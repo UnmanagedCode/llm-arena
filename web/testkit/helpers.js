@@ -1,0 +1,106 @@
+// Shared test fixtures. Every test builds its own temp dirs (no shared globals)
+// so tests pass in any order. HARNESS_DIR always points at the REAL harness so
+// the actual run-one.sh / write-meta.js / render-transcript.js are exercised.
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const net = require('net')
+
+const REPO = path.resolve(__dirname, '..', '..')
+const HARNESS_DIR = path.join(REPO, 'harness')
+const FAKE_CLAUDE = path.join(__dirname, 'fake-claude.js')
+
+function tmp(prefix = 'arena-web-') {
+  return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+}
+
+// A minimal mcp tree run-one.sh can rsync + `make reset` + `make replay`.
+function fakeMcp(root) {
+  const mcp = path.join(root, 'mcp')
+  fs.mkdirSync(path.join(mcp, 'solution'), { recursive: true })
+  fs.mkdirSync(path.join(mcp, 'baseline'), { recursive: true })
+  fs.writeFileSync(path.join(mcp, 'server.js'), '// fake arena server\n')
+  fs.writeFileSync(path.join(mcp, 'baseline', 'solution.cs'), 'class Baseline {}\n')
+  // reset seeds solution.cs; replay serves any path (stands in for ReplayServer.java).
+  fs.writeFileSync(path.join(mcp, 'Makefile'), [
+    'PORT ?= 8888',
+    'REPLAY ?=',
+    'reset:',
+    '\t@cp baseline/solution.cs solution/solution.cs',
+    'build-solution:',
+    '\t@true',
+    'replay:',
+    "\t@node -e 'require(\"http\").createServer((q,s)=>s.end(\"replay ok\")).listen(process.argv[1])' $(PORT)",
+    '',
+  ].join('\n'))
+  return mcp
+}
+
+// A checked-in-style prompt file so run-one.sh needn't `make prompt` the repo.
+function fakePrompt(root) {
+  const p = path.join(root, 'prompt.md')
+  fs.writeFileSync(p, 'fake prompt\n')
+  return p
+}
+
+// Set the lib env for a run against fake mcp + fake claude, archiving to RUNS_DIR.
+function runEnv(root, extra = {}) {
+  const runsDir = path.join(root, 'runs')
+  const logsDir = path.join(root, 'logs')
+  const workRoot = path.join(root, 'work')
+  const challenge = path.join(root, 'challenge')
+  fs.mkdirSync(challenge, { recursive: true })
+  const env = {
+    HARNESS_DIR,
+    MCP_DIR: fakeMcp(root),
+    CHALLENGE_DIR: challenge,
+    RUNS_DIR: runsDir,
+    LOGS_DIR: logsDir,
+    WORK_ROOT: workRoot,
+    CLAUDE: FAKE_CLAUDE,
+    PROMPT: fakePrompt(root),
+    ...extra,
+  }
+  Object.assign(process.env, env)
+  return { ...env, runsDir, logsDir, workRoot }
+}
+
+function clearEnv() {
+  for (const k of ['HARNESS_DIR', 'MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'CLAUDE', 'PROMPT', 'RUN_ONE_CMD', 'MAKE', 'OLLAMA_URL', 'ARENA_REPLAY_PORT', 'CLAUDE_MODELS_FILE', 'FAKE_BLOCK', 'RESUME_SID']) {
+    delete process.env[k]
+  }
+}
+
+// Seed an archived run dir (meta.json + optional extras) under runsDir.
+function seedRun(runsDir, tag, meta = {}, extras = {}) {
+  const d = path.join(runsDir, tag)
+  fs.mkdirSync(d, { recursive: true })
+  const full = { tag, model: 'opus', backend: 'claude', result: 'success', num_turns: 5, cost_usd: 0.5, finished: '2026-07-16T10:00:00Z', tools: {}, tests: { count: 1, scores: ['Solution: 3, boss: 1'], last: 'Solution: 3, boss: 1' }, submits: { count: 0, scores: [], last: null }, counters: null, session_id: 'sess-seed', ...meta }
+  fs.writeFileSync(path.join(d, 'meta.json'), JSON.stringify(full, null, 2))
+  if (extras.solution !== undefined) fs.writeFileSync(path.join(d, 'solution.cs'), extras.solution)
+  if (extras.transcript !== undefined) fs.writeFileSync(path.join(d, 'transcript.jsonl'), extras.transcript)
+  if (extras.sessionId !== undefined) fs.writeFileSync(path.join(d, '.session-id'), extras.sessionId)
+  if (extras.replays) { fs.mkdirSync(path.join(d, 'replays'), { recursive: true }); for (const [f, c] of Object.entries(extras.replays)) fs.writeFileSync(path.join(d, 'replays', f), c) }
+  return d
+}
+
+async function waitFor(pred, { timeout = 20000, interval = 50 } = {}) {
+  const deadline = Date.now() + timeout
+  for (;;) {
+    const v = await pred()
+    if (v) return v
+    if (Date.now() > deadline) throw new Error('waitFor timed out')
+    await new Promise((r) => setTimeout(r, interval))
+  }
+}
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer()
+    srv.unref()
+    srv.on('error', reject)
+    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)) })
+  })
+}
+
+module.exports = { tmp, fakeMcp, fakePrompt, runEnv, clearEnv, seedRun, waitFor, freePort, HARNESS_DIR, FAKE_CLAUDE, REPO }

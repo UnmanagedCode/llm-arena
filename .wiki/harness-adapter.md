@@ -13,7 +13,8 @@ checklist for that.
 
 A run is launched by a backend-selected argv, not a hardcoded `claude` call. The seam lives in two
 mirrored places (Makefile `$(LAUNCH)` at `harness/Makefile` and the `launcher=(...)` array in
-`harness/run-parallel.sh`):
+`harness/run-one.sh` — the single per-run isolation+archive script that `run-parallel.sh` loops
+over and `web/lib/runs.js` spawns; see [web-server.md](web-server.md)):
 
 - `BACKEND=claude` → `<claude-bin> <CLAUDE_ARGS incl. --model M>` (unchanged).
 - `BACKEND=ollama` → `ollama launch claude --model M --yes -- <the same CLAUDE_ARGS, still
@@ -50,10 +51,12 @@ support `make resume` (the id will be absent).
 
 ## 3. Archive format (`runs/<tag>/`)
 
-Every completed run — whether from `harness/run-parallel.sh` or `mcp` `make save` — is archived to
-the single central store `harness/runs/<tag>/` containing: `solution.cs`, `replays/`,
-`.counters.json`, `.session-id`, `.backend`, `transcript.jsonl`, `transcript.md`, `prompt.md`,
-`meta.txt` (human), and `meta.json` (machine).
+Every completed run — whether from `harness/run-one.sh` (used by `run-parallel.sh` and the web
+server) or `mcp` `make save` — is archived to the single central store `harness/runs/<tag>/`
+containing: `solution.cs`, `replays/`, `.counters.json`, `.session-id`, `.backend`,
+`transcript.jsonl`, `transcript.md`, `prompt.md`, `meta.txt` (human), and `meta.json` (machine).
+`transcript.md` is rendered by `harness/render-transcript.js` in `run-one.sh` (mcp `make save`
+still uses `jsonl_to_md.py`); both render the same shapes.
 
 `meta.json` is the web-app contract, rendered together with `meta.txt` from one code path
 (`harness/summarize.js` → `harness/write-meta.js`; `harness/migrate-meta.js` backfills legacy dirs):

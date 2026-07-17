@@ -1,0 +1,252 @@
+'use strict'
+// llm-arena web client — vanilla JS, no build step.
+
+const $ = (sel, root = document) => root.querySelector(sel)
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
+const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, {
+    headers: opts.body ? { 'Content-Type': 'application/json' } : {},
+    ...opts,
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  })
+  const ct = res.headers.get('content-type') || ''
+  const data = ct.includes('json') ? await res.json() : await res.text()
+  if (!res.ok) throw new Error((data && data.error) || res.statusText)
+  return data
+}
+
+// Stream a chunked text response into onChunk (for build/reset/promote).
+async function streamText(url, body, onChunk) {
+  const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body || {}) })
+  const reader = res.body.getReader()
+  const dec = new TextDecoder()
+  for (;;) {
+    const { value, done } = await reader.read()
+    if (done) break
+    onChunk(dec.decode(value, { stream: true }))
+  }
+}
+
+// ---- tabs ----
+$$('#tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)))
+function showTab(name) {
+  $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name))
+  $$('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${name}`))
+  if (name === 'history') loadHistory()
+  if (name === 'build') loadStatus()
+  if (name === 'live') loadActive()
+}
+
+// ---- start form + models ----
+const backendSel = $('#backend')
+backendSel.addEventListener('change', loadModelOptions)
+
+async function loadModelOptions() {
+  const dl = $('#model-options')
+  const backend = backendSel.value
+  let ids = []
+  try {
+    if (backend === 'claude') ids = (await api('/api/config/models')).claude
+    else { const s = await api('/api/status'); ids = s.ollama.reachable ? s.ollama.models : [] }
+  } catch { ids = [] }
+  dl.innerHTML = ids.map((m) => `<option value="${esc(m)}"></option>`).join('')
+}
+
+async function loadModelManager() {
+  const ul = $('#model-list')
+  const { claude } = await api('/api/config/models')
+  ul.innerHTML = claude.map((m) => `<li><span>${esc(m)}</span><button data-rm="${esc(m)}" class="link">remove</button></li>`).join('')
+  $$('#model-list [data-rm]').forEach((b) => b.addEventListener('click', async () => {
+    await api('/api/config/models', { method: 'PUT', body: { remove: b.dataset.rm } })
+    loadModelManager(); loadModelOptions()
+  }))
+}
+$('#add-model').addEventListener('click', async () => {
+  const v = $('#new-model').value.trim()
+  if (!v) return
+  await api('/api/config/models', { method: 'PUT', body: { add: v } })
+  $('#new-model').value = ''
+  loadModelManager(); loadModelOptions()
+})
+
+$('#start-form').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  const f = e.target
+  const body = {
+    backend: f.backend.value, model: f.model.value.trim(), tag: f.tag.value.trim(),
+    maxBudget: f.maxBudget.value, testLimit: f.testLimit.value, submitLimit: f.submitLimit.value,
+  }
+  const msg = $('#start-msg')
+  try {
+    const r = await api('/api/runs', { method: 'POST', body })
+    msg.textContent = `Started ${r.tag}`; msg.className = 'msg ok'
+    showTab('live'); selectRun(r.tag)
+  } catch (err) { msg.textContent = err.message; msg.className = 'msg err' }
+})
+
+// ---- live monitor ----
+let currentStream = null
+async function loadActive() {
+  const ul = $('#active-runs')
+  let runs = []
+  try { runs = await api('/api/runs/active') } catch { /* */ }
+  ul.innerHTML = runs.length
+    ? runs.map((r) => `<li data-tag="${esc(r.tag)}"><span>${esc(r.tag)}</span><span class="badge running">${esc(r.backend)}</span></li>`).join('')
+    : '<li class="msg">No active runs.</li>'
+  $$('#active-runs [data-tag]').forEach((li) => li.addEventListener('click', () => selectRun(li.dataset.tag)))
+}
+
+function selectRun(tag) {
+  $$('#active-runs li').forEach((li) => li.classList.toggle('sel', li.dataset.tag === tag))
+  $('#live-title').textContent = tag
+  $('#cancel-run').hidden = false
+  $('#cancel-run').onclick = async () => { try { await api(`/api/runs/${tag}/cancel`, { method: 'POST' }) } catch (e) { setStatus(e.message, 'failed') } }
+  const box = $('#transcript'); box.innerHTML = ''
+  if (currentStream) currentStream.close()
+  const es = new EventSource(`/api/runs/${encodeURIComponent(tag)}/stream`)
+  currentStream = es
+  es.addEventListener('run', (e) => setStatus(JSON.parse(e.data).status, JSON.parse(e.data).status))
+  es.addEventListener('blocks', (e) => { JSON.parse(e.data).forEach((b) => box.appendChild(renderBlock(b))); box.scrollTop = box.scrollHeight })
+  es.addEventListener('log', (e) => appendLog(box, JSON.parse(e.data)))
+  es.addEventListener('status', (e) => setStatus(JSON.parse(e.data), JSON.parse(e.data)))
+  es.addEventListener('end', () => { es.close(); $('#cancel-run').hidden = true; loadActive() })
+  es.onerror = () => { /* server closed; end event handles cleanup */ }
+}
+
+function setStatus(text, cls) {
+  const el = $('#live-status')
+  el.textContent = text
+  el.className = `badge ${cls || ''}`
+}
+function appendLog(box, text) {
+  const div = document.createElement('div')
+  div.className = 'log-line'
+  div.textContent = text.trimEnd()
+  box.appendChild(div)
+}
+
+function renderBlock(b) {
+  const div = document.createElement('div')
+  div.className = 'blk'
+  if (b.type === 'assistant-text') { div.classList.add('assistant'); div.innerHTML = `<div class="who">🤖 Claude</div>${esc(b.text)}` }
+  else if (b.type === 'thinking') { div.classList.add('thinking'); div.innerHTML = `<div class="who">🤔 thinking</div>${esc(b.text)}` }
+  else if (b.type === 'user-text') { div.classList.add('assistant'); div.innerHTML = `<div class="who">👤 User</div>${esc(b.text)}` }
+  else if (b.type === 'tool-call') { div.classList.add('tool-call'); div.innerHTML = `<div class="who">🔧 tool call <span class="name">${esc(b.name)}</span></div>${Object.keys(b.input || {}).length ? `<pre>${esc(JSON.stringify(b.input, null, 2))}</pre>` : ''}` }
+  else if (b.type === 'tool-result') {
+    div.classList.add('tool-result'); if (b.isError) div.classList.add('err')
+    div.innerHTML = `<div class="who">${b.isError ? '❌ error' : '↩️ result'} from <span class="name">${esc(b.name)}</span></div>` +
+      (b.score ? `<span class="score">${esc(b.score)}</span>` : `<pre>${esc((b.body || '').slice(0, 4000))}</pre>`)
+  }
+  else if (b.type === 'result') { div.classList.add('result'); div.innerHTML = `<div class="who">✅ result</div>${esc(b.subtype)} · turns ${esc(b.numTurns)} · cost $${esc(b.costUsd)} · ${b.durationMs != null ? Math.round(b.durationMs / 1000) : '?'}s` }
+  else if (b.type === 'session-start') { div.classList.add('assistant'); div.innerHTML = `<div class="who">session</div>model ${esc(b.model)} · ${esc(b.sessionId)}` }
+  else { div.innerHTML = `<pre>${esc(JSON.stringify(b))}</pre>` }
+  return div
+}
+
+// ---- history ----
+async function loadHistory() {
+  showHistoryList()
+  const rows = await api('/api/history')
+  $('#history-empty').hidden = rows.length > 0
+  const tb = $('#history-table tbody')
+  tb.innerHTML = rows.map((r) => `<tr data-tag="${esc(r.tag)}">
+    <td>${esc(r.tag)}</td><td>${esc(r.backend)}</td><td>${esc(r.model)}</td>
+    <td>${esc(r.result ?? '—')}</td><td>${esc(r.num_turns ?? '—')}</td>
+    <td>${r.cost_usd != null ? '$' + esc(r.cost_usd) : '—'}</td>
+    <td>${esc(r.tests?.last ?? (r.tests?.count || 0))}</td>
+    <td>${esc(r.submits?.last ?? (r.submits?.count || 0))}</td>
+    <td>${esc((r.finished || '').replace('T', ' ').replace('Z', ''))}</td></tr>`).join('')
+  $$('#history-table tbody tr').forEach((tr) => tr.addEventListener('click', () => showDetail(tr.dataset.tag)))
+}
+function showHistoryList() { $('#history-list-view').hidden = false; $('#history-detail-view').hidden = true }
+$('#back-to-history').addEventListener('click', loadHistory)
+$$('.subtabs button').forEach((b) => b.addEventListener('click', () => {
+  $$('.subtabs button').forEach((x) => x.classList.toggle('active', x === b))
+  $$('.subtab').forEach((s) => s.classList.toggle('active', s.id === `sub-${b.dataset.sub}`))
+}))
+
+let detailTag = null
+async function showDetail(tag) {
+  detailTag = tag
+  const d = await api(`/api/history/${encodeURIComponent(tag)}`)
+  $('#history-list-view').hidden = true
+  $('#history-detail-view').hidden = false
+  $('#detail-tag').textContent = tag
+  $('#detail-meta').textContent = JSON.stringify(d, null, 2)
+  $('#detail-msg').textContent = ''
+  // replays
+  $('#detail-replays').innerHTML = d.replays.length
+    ? d.replays.map((f) => `<li data-file="${esc(f)}"><span>${esc(f)}</span><button class="link">view ▶</button></li>`).join('')
+    : '<li class="msg">no replays</li>'
+  $$('#detail-replays [data-file]').forEach((li) => li.addEventListener('click', () => launchReplay(tag, li.dataset.file)))
+  // transcript + solution (lazy but simple: load now)
+  const blocks = await api(`/api/history/${encodeURIComponent(tag)}/transcript`).catch(() => [])
+  const tb = $('#detail-transcript'); tb.innerHTML = ''
+  blocks.forEach((b) => tb.appendChild(renderBlock(b)))
+  $('#detail-solution').textContent = d.hasSolution ? await fetch(`/api/history/${encodeURIComponent(tag)}/solution`).then((r) => r.text()) : '(no solution.cs)'
+  $('#replay-frame').hidden = true
+  $('#replay-hint').hidden = false
+}
+
+async function launchReplay(tag, file) {
+  const hint = $('#replay-hint')
+  hint.hidden = false; hint.textContent = `Starting replay viewer for ${file}…`; hint.className = 'msg'
+  $$('.subtabs button').forEach((x) => x.classList.toggle('active', x.dataset.sub === 'replay'))
+  $$('.subtab').forEach((s) => s.classList.toggle('active', s.id === 'sub-replay'))
+  try {
+    const r = await api('/api/replay', { method: 'POST', body: { tag, file } })
+    const frame = $('#replay-frame')
+    frame.src = r.url; frame.hidden = false; hint.hidden = true
+  } catch (e) { hint.textContent = e.message; hint.className = 'msg err' }
+}
+
+$('#delete-run').addEventListener('click', async () => {
+  if (!confirm(`Delete archived run "${detailTag}"? This cannot be undone.`)) return
+  await api(`/api/history/${encodeURIComponent(detailTag)}`, { method: 'DELETE' })
+  loadHistory()
+})
+$('#resume-run').addEventListener('click', async () => {
+  const msg = $('#detail-msg')
+  try {
+    const r = await api(`/api/runs/${encodeURIComponent(detailTag)}/resume`, { method: 'POST', body: {} })
+    msg.textContent = `Resuming ${r.tag}…`; msg.className = 'msg ok'
+    showTab('live'); selectRun(r.tag)
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err' }
+})
+$('#promote-run').addEventListener('click', async () => {
+  const msg = $('#detail-msg'); msg.textContent = 'Promoting…'; msg.className = 'msg'
+  let out = ''
+  try { await streamText('/api/manage/promote', { tag: detailTag }, (c) => { out += c }); msg.textContent = 'Promoted to working tree.'; msg.className = 'msg ok' }
+  catch (e) { msg.textContent = e.message; msg.className = 'msg err' }
+})
+
+// ---- build / status ----
+async function loadStatus() {
+  const s = await api('/api/status')
+  $('#toolchain').innerHTML = s.toolchain.map((t) => `<li><span>${esc(t.name)}</span><span class="badge ${t.ok ? 'on' : 'off'}">${esc(t.ok ? t.version : 'not found')}</span></li>`).join('')
+  const b = s.build
+  const items = [
+    ['engine classes', b.engine.classes], ['engine deps-classpath', b.engine.depsClasspath],
+    ['mcp SolutionRunner', b.mcp.runner], ['mcp ReplayServer', b.mcp.replayServer],
+    ['mcp llbox', b.mcp.llbox], ['solution.dll', b.mcp.solutionDll], ['node_modules', b.mcp.nodeModules],
+  ]
+  $('#build-state').innerHTML = items.map(([n, ok]) => `<li><span>${esc(n)}</span><span class="badge ${ok ? 'on' : 'off'}">${ok ? 'built' : 'missing'}</span></li>`).join('')
+  const o = s.ollama
+  $('#ollama-state').textContent = o.reachable ? `reachable · ${o.count} tags` : 'unreachable'
+  $('#ollama-state').className = `badge ${o.reachable ? 'on' : 'off'}`
+}
+$('#refresh-status').addEventListener('click', loadStatus)
+$$('[data-build]').forEach((b) => b.addEventListener('click', () => runStreamAction('/api/build', { target: b.dataset.build })))
+$('#do-reset').addEventListener('click', () => { if (confirm('Reset the mcp working tree to baseline?')) runStreamAction('/api/manage/reset', {}) })
+async function runStreamAction(url, body) {
+  const out = $('#build-output'); out.textContent = ''
+  try { await streamText(url, body, (c) => { out.textContent += c; out.scrollTop = out.scrollHeight }) }
+  catch (e) { out.textContent += `\n[error] ${e.message}` }
+  loadStatus()
+}
+
+// ---- init ----
+loadModelOptions(); loadModelManager(); loadActive()
+setInterval(() => { if ($('#tab-live').classList.contains('active')) loadActive() }, 4000)

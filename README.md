@@ -19,8 +19,10 @@ llm-arena/
 │   └── winter-2026-exotec.mk   # its makefile (kept outside so the clone stays clean)
 ├── mcp/                        # "arena" MCP server: read/rgrep/write/edit/compile/
 │                               #   test/submit/bash tools around the bot + engine
-└── harness/                    # drives Claude Code headless against the arena tools;
-                                #   transcripts in logs/, archived runs in runs/
+├── harness/                    # drives Claude Code headless against the arena tools;
+│                               #   transcripts in logs/, archived runs in runs/
+└── web/                        # browser control surface (Express, no build step):
+                                #   start/monitor/archive runs, replays, build status
 ```
 
 ## Quick start
@@ -29,10 +31,15 @@ llm-arena/
 make setup            # submodule init + JDK/Maven + .NET SDK + all builds
 make -C harness run   # one autonomous run (default MODEL=sonnet)
 make -C harness parallel RUNS="opus sonnet"   # isolated parallel runs
+make web              # browser control surface at http://localhost:8930
 ```
 
-See [harness/README.md](harness/README.md) (running, archiving, transcripts) and
-[mcp/README.md](mcp/README.md) (tools, budgets, replays, sandbox) for the details.
+`make web` is the complete day-to-day control surface (start/monitor/archive runs,
+replays, build status) — no shell/Makefile needed for normal use.
+
+See [harness/README.md](harness/README.md) (running, archiving, transcripts),
+[mcp/README.md](mcp/README.md) (tools, budgets, replays, sandbox), and
+[web/README.md](web/README.md) (the web UI) for the details.
 
 ## How the pieces connect
 
