@@ -23,7 +23,7 @@ nav#tabs button, .subtabs button {
 }
 nav#tabs button.active { background: var(--panel2); color: var(--fg); }
 nav#tabs button:hover, .subtabs button:hover { color: var(--fg); }
-main { padding: 20px; max-width: 1200px; margin: 0 auto; }
+main { padding: 20px; max-width: 1800px; margin: 0 auto; }
 .tab, .subtab { display: none; }
 .tab.active, .subtab.active { display: block; }
 .card {
@@ -82,7 +82,15 @@ pre.output { min-height: 120px; max-height: 55vh; }
 .badge.off { color: var(--muted); }
 .subtabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); margin-bottom: 12px; }
 .subtabs button.active { color: var(--fg); border-bottom: 2px solid var(--accent); }
-iframe#replay-frame { width: 100%; height: 65vh; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+iframe#replay-frame { width: 100%; height: 88vh; border: 1px solid var(--border); border-radius: 6px; background: #fff; }
+/* When the Replay viewer subtab is active, narrow the History-detail aside so the
+   replay pane gets more width. .split:has(...) only matches the History-detail split
+   (the sole split containing #sub-replay); Live/Build splits are unaffected. */
+.split:has(#sub-replay.active) > .card:first-child { width: 220px; }
+@media (max-width: 720px) {
+  .split { flex-direction: column; }
+  .split aside, .split > .card:first-child { width: 100%; }
+}
 
 /* transcript */
 .transcript { max-height: 66vh; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
