@@ -46,6 +46,15 @@ port as **argv[0]** (not a `PORT` env var); the Makefile's `PORT?=8888` is passe
 One replay server at a time (a new start stops the previous); it fails loudly if `mcp/bin` or the
 engine `target/` aren't built.
 
+The viewer is reached through a **reverse proxy** (`routes/replay-proxy.js`, mounted at
+`/replay/view` in `server.js`), not the direct `http://localhost:8931/test.html` `url`. The
+direct `url` is kept in the `start()`/`status()` return for status display and the lib test
+contract, but the iframe uses the relative `path` (`/replay/view/test.html`) so it traverses the
+same origin that serves the app — which is what makes it work behind the code-hub LAN proxy that
+fronts only the app port (8930), never the loopback replay port (8931). Express strips the mount
+prefix, so `/replay/view/<x>` forwards to `127.0.0.1:ARENA_REPLAY_PORT/<x>`; the viewer's asset/data
+requests are relative, so they traverse the proxy too. `502` when no replay server is running.
+
 ## Transcript rendering is node, shared by archive + web
 
 `harness/render-transcript.js` (`parseRecords`/`blocksToMarkdown`, ported from `jsonl_to_md.py`)

@@ -8,7 +8,7 @@ const pathsFn = require('./paths')
 const { HttpError } = require('./errors')
 const history = require('./history')
 
-let current = null // { child, port, tag, file, url }
+let current = null // { child, port, tag, file, url, path }
 
 function stop() {
   if (!current) return { stopped: false }
@@ -20,7 +20,7 @@ function stop() {
 
 function status() {
   if (!current) return null
-  return { tag: current.tag, file: current.file, port: current.port, url: current.url, pid: current.child.pid }
+  return { tag: current.tag, file: current.file, port: current.port, url: current.url, path: current.path, pid: current.child.pid }
 }
 
 function probe(port, timeoutMs = 8000) {
@@ -52,7 +52,8 @@ async function start(tag, file) {
     detached: true, stdio: ['ignore', 'pipe', 'pipe'],
   })
   const url = `http://localhost:${port}/test.html`
-  current = { child, port, tag, file, url }
+  const path = '/replay/view/test.html'
+  current = { child, port, tag, file, url, path }
 
   let stderr = ''
   child.stderr.on('data', (b) => { stderr += b.toString() })

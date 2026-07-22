@@ -45,9 +45,10 @@ Transcript block shapes (from `harness/render-transcript.js`): `session-start`, 
 ### Replay / status / config / manage
 | Method + path | Body | Result |
 |---|---|---|
-| `POST /api/replay` | `{tag,file}` | `{tag,file,port,url,pid}` (stops any previous) |
+| `POST /api/replay` | `{tag,file}` | `{tag,file,port,url,path,pid}` (stops any previous) |
 | `POST /api/replay/stop` | — | `{stopped}` |
-| `GET /api/replay/status` | — | `{tag,file,port,url,pid}` or `null` |
+| `GET /api/replay/status` | — | `{tag,file,port,url,path,pid}` or `null` |
+| `GET /replay/view/*` | — | non-JSON; reverse-proxy to the live replay server (loopback `ARENA_REPLAY_PORT`), mount prefix stripped. `502` when no replay server running. |
 | `GET /api/status` | — | `{toolchain[],build{...},ollama{reachable,count,models}}` |
 | `GET /api/config/models` | — | `{claude:[...]}` |
 | `PUT /api/config/models` | `{add?}` / `{remove?}` | `{claude:[...]}` |

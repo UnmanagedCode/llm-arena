@@ -7,6 +7,9 @@ const pathsFn = require('./lib/paths')
 
 function createApp() {
   const app = express()
+  // Replay viewer reverse-proxy: mounted before express.json so raw bodies stream
+  // through unchanged (the viewer serves non-JSON HTML/JS/CSS, not /api JSON).
+  app.use('/replay/view', require('./routes/replay-proxy'))
   app.use(express.json({ limit: '2mb' }))
 
   app.use('/api/runs', require('./routes/runs'))

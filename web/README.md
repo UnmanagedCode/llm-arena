@@ -23,7 +23,9 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   game scores) as they happen; **Cancel** kills the run cleanly (partial archive).
 - **History** — every archived run from `harness/runs/*/meta.json`. Detail view: full meta,
   rendered transcript, `solution.cs`, replays, and **Resume / Promote / Delete**.
-- **Replay** — serve any archived replay through the CodinGame viewer (iframed).
+- **Replay** — serve any archived replay through the CodinGame viewer (iframed). The viewer is
+  reverse-proxied through the app on a relative path (`/replay/view/...`) so it works when the
+  app is served over LAN/code-hub (which fronts only the app port, not the loopback replay port).
 - **Build / Status** — toolchain versions, engine/solution build state, ollama reachability;
   buttons to rebuild and to reset the working tree, with streamed output.
 
@@ -41,7 +43,7 @@ source of truth for isolation, archiving, and meta.
 | `lib/runs.js` | Start (spawn `harness/run-one.sh` detached) / cancel (process-group kill) / registry. |
 | `lib/stream.js` | Tail a transcript `.jsonl`, emit parsed blocks (reuses `harness/render-transcript.js`). |
 | `lib/history.js` | Read `runs/<tag>/meta.json` (the contract — never re-parsed), solution, replays, delete. |
-| `lib/replay.js` | Replay-server lifecycle via `make -C mcp replay` (one at a time). |
+| `lib/replay.js` | Replay-server lifecycle via `make -C mcp replay` (one at a time); `routes/replay-proxy.js` reverse-proxies it at `/replay/view` (loopback only, for LAN/code-hub). |
 | `lib/status.js` | Toolchain versions, build state (file existence), ollama tags. |
 | `lib/manage.js` | Resume / promote / reset / build (shell out to the Makefiles). |
 | `lib/models.js` | Curated editable claude model list (`data/claude-models.json`). |
@@ -61,7 +63,8 @@ test patterns). Durable gotchas: `../.wiki/web-server.md`.
 
 `PORT` (8930) · `RUNS_DIR` · `HARNESS_DIR` · `MCP_DIR` · `CHALLENGE_DIR` · `LOGS_DIR` ·
 `WORK_ROOT` · `RUN_ONE_CMD` · `MAKE` · `CLAUDE` · `OLLAMA_URL` (http://localhost:11434) ·
-`ARENA_REPLAY_PORT` (8931) · `CLAUDE_MODELS_FILE`. Defaults resolve relative to the repo.
+`ARENA_REPLAY_PORT` (8931, loopback only — proxied to clients via the app on `/replay/view`) ·
+`CLAUDE_MODELS_FILE`. Defaults resolve relative to the repo.
 
 ## Tests
 

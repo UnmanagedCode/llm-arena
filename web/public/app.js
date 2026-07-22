@@ -198,7 +198,10 @@ async function launchReplay(tag, file) {
   try {
     const r = await api('/api/replay', { method: 'POST', body: { tag, file } })
     const frame = $('#replay-frame')
-    frame.src = r.url; frame.hidden = false; hint.hidden = true
+    // Relative proxy path so the iframe traverses the same origin/proxy that serves
+    // the app (works over localhost:8930 and code-hub LAN proxy alike); fall back to
+    // the direct url if path is absent.
+    frame.src = r.path || r.url; frame.hidden = false; hint.hidden = true
   } catch (e) { hint.textContent = e.message; hint.className = 'msg err' }
 }
 
