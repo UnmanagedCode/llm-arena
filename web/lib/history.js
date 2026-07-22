@@ -16,6 +16,35 @@ function runDir(tag) {
   return path.join(pathsFn().RUNS_DIR, safeTag(tag))
 }
 
+// Live-run registry (lazy require: runs.js requires this module at top level, so we
+// defer the require to call-time to avoid a circular-dependency deadlock). Active
+// runs have no meta.json — their replays/solution live in the isolated work copy
+// (WORK_ROOT/<tag>), not the archive (RUNS_DIR/<tag>), which is populated on exit.
+let _runs
+const runs = () => _runs || (_runs = require('./runs'))
+function activeRec(tag) {
+  const r = runs().getRecord(tag) // null when no record (archived-only case)
+  return r && r.status === 'running' ? r : null
+}
+function workDir(tag) { return path.join(pathsFn().WORK_ROOT, safeTag(tag)) }
+function replayDirFor(tag) {
+  return activeRec(tag) ? path.join(workDir(tag), 'replays') : path.join(runDir(tag), 'replays')
+}
+
+// Minimal synthesized entry for an active run (no meta.json yet): enough for the
+// History list row + detail. finished mirrors startedAt for sort stability, but the
+// SPA renders the finished column as "running" for active rows (a run isn't done).
+function synthesizeActiveRow(a) {
+  return {
+    tag: a.tag, model: a.model, backend: a.backend,
+    status: 'running', active: true,
+    startedAt: a.startedAt, finished: a.startedAt,
+    result: null, num_turns: null, cost_usd: null,
+    tests: null, submits: null,
+    hasReplays: listReplays(a.tag).length > 0,
+  }
+}
+
 function readMeta(tag) {
   const p = path.join(runDir(tag), 'meta.json') // runDir validates tag; let that throw
   try {
@@ -25,22 +54,46 @@ function readMeta(tag) {
   }
 }
 
-// List every archived run (dir containing meta.json), newest finished first.
+// List active runs (synthesized, on top) followed by archived runs (newest finished
+// first). A tag that is both active and archived (reused tag) is shown once, as the
+// active row — the archive is skipped to avoid a duplicate.
 function list() {
+  const active = runs().listActive()
+  const activeTags = new Set(active.map((a) => a.tag))
+
   const dir = pathsFn().RUNS_DIR
   let names
-  try { names = fs.readdirSync(dir) } catch { return [] }
-  const out = []
+  try { names = fs.readdirSync(dir) } catch { names = [] }
+  const archived = []
   for (const name of names) {
     if (!fs.statSync(path.join(dir, name)).isDirectory()) continue
+    if (activeTags.has(name)) continue // dedup: active row wins
     const meta = readMeta(name)
-    if (meta) out.push({ ...meta, tag: meta.tag || name, hasReplays: listReplays(name).length > 0 })
+    if (meta) archived.push({ ...meta, tag: meta.tag || name, hasReplays: listReplays(name).length > 0 })
   }
-  out.sort((a, b) => String(b.finished || '').localeCompare(String(a.finished || '')))
-  return out
+  archived.sort((a, b) => String(b.finished || '').localeCompare(String(a.finished || '')))
+
+  const activeRows = active
+    .slice().sort((a, b) => String(b.startedAt || '').localeCompare(String(a.startedAt || '')))
+    .map(synthesizeActiveRow)
+  return [...activeRows, ...archived]
 }
 
 function get(tag) {
+  const rec = activeRec(tag)
+  if (rec) {
+    const w = workDir(tag)
+    return {
+      tag: rec.tag, model: rec.model, backend: rec.backend,
+      status: 'running', active: true,
+      startedAt: rec.startedAt, finished: rec.startedAt,
+      result: null, num_turns: null, cost_usd: null,
+      tests: null, submits: null,
+      replays: listReplays(tag),
+      hasSolution: fs.existsSync(path.join(w, 'solution', 'solution.cs')),
+      hasTranscript: false, // live transcript is the Live tab's SSE stream, not a file
+    }
+  }
   const meta = readMeta(tag)
   if (!meta) throw new HttpError(404, `no archived run '${tag}'`)
   const d = runDir(tag)
@@ -55,7 +108,7 @@ function get(tag) {
 
 function listReplays(tag) {
   try {
-    return fs.readdirSync(path.join(runDir(tag), 'replays'))
+    return fs.readdirSync(replayDirFor(tag))
       .filter((f) => f.endsWith('.json')).sort()
   } catch {
     return []
@@ -64,13 +117,16 @@ function listReplays(tag) {
 
 function replayPath(tag, file) {
   if (!/^[A-Za-z0-9._-]+\.json$/.test(file || '')) throw new HttpError(400, `invalid replay '${file}'`)
-  const p = path.join(runDir(tag), 'replays', file)
+  const p = path.join(replayDirFor(tag), file)
   if (!fs.existsSync(p)) throw new HttpError(404, `no replay '${file}' in run '${tag}'`)
   return p
 }
 
 function readSolution(tag) {
-  const p = path.join(runDir(tag), 'solution.cs')
+  const rec = activeRec(tag)
+  const p = rec
+    ? path.join(workDir(tag), 'solution', 'solution.cs')
+    : path.join(runDir(tag), 'solution.cs')
   try {
     return fs.readFileSync(p, 'utf8')
   } catch {

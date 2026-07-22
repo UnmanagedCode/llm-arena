@@ -72,6 +72,27 @@ end-to-end with a headless-Chromium network crawl: 85 same-origin viewer fetches
 (see `web/test/replay-proxy.test.js`, `RUN_REAL_REPLAY=1`). `502` when no replay server is
 running; hop-by-hop headers are stripped in both directions (RFC 7230).
 
+## Active-run replays resolve from the work copy, not the archive
+
+Replays for a **running** run land in the isolated copy `WORK_ROOT/<tag>/replays/` (written there
+by the arena during the run); `RUNS_DIR/<tag>/replays/` is populated only on archive (exit).
+`history.js` branches `list`/`get`/`listReplays`/`replayPath`/`readSolution` on
+`runs.getRecord(tag).status === 'running'` to resolve from the work copy for active runs and fall
+back to the archive otherwise. `replay.js` needs **no change** — it already funnels resolution
+through `history.replayPath(tag, file)` (`replay.js:48`), so an active run's replays launch
+through the same `/replay/view/test.html` proxy path. Active runs appear on top of the History
+list (synthesized rows, `status:"running"`/`active:true`); a reused tag that is both active and
+archived is shown once (active wins). The live transcript is the Live tab's SSE stream over
+`LOGS_DIR/web-<ts>-<tag>.jsonl` (not a file in the work copy), so an active detail returns
+`hasTranscript:false` and the SPA hints to the Live tab; `solution/solution.cs` is a stable file
+in the work copy, so the detail's solution panel works for active runs.
+
+`runs.js`'s `runs` Map is module-private and only `start()` (which spawns) wrote it, so a
+test-only seam exists: `runs.register(opts)` injects a synthetic `status:"running"` record
+without spawning, and `runs.reset()` clears the Map between tests
+(`web/test/active-replay.test.js`). `history.js` reaches the registry via a lazy
+`require('./runs')` (call-time) to break the `runs.js → history.js` top-level require cycle.
+
 ## Transcript rendering is node, shared by archive + web
 
 `harness/render-transcript.js` (`parseRecords`/`blocksToMarkdown`, ported from `jsonl_to_md.py`)
