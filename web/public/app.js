@@ -155,8 +155,8 @@ async function loadHistory() {
     <td>${esc(r.tag)}</td><td>${esc(r.backend)}</td><td>${esc(r.model)}</td>
     <td>${r.status === 'running' ? '<span class="badge running">running</span>' : esc(r.result ?? '—')}</td><td>${esc(r.num_turns ?? '—')}</td>
     <td>${r.cost_usd != null ? '$' + esc(r.cost_usd) : '—'}</td>
-    <td>${esc(r.tests?.last ?? (r.tests?.count || 0))}</td>
-    <td>${esc(r.submits?.last ?? (r.submits?.count || 0))}</td>
+    <td>${r.status === 'running' ? '—' : esc(r.tests?.last ?? (r.tests?.count || 0))}</td>
+    <td>${r.status === 'running' ? '—' : esc(r.submits?.last ?? (r.submits?.count || 0))}</td>
     <td>${r.status === 'running' ? '<span class="badge running">running</span>' : esc((r.finished || '').replace('T', ' ').replace('Z', ''))}</td></tr>`).join('')
   $$('#history-table tbody tr').forEach((tr) => tr.addEventListener('click', () => showDetail(tr.dataset.tag)))
 }

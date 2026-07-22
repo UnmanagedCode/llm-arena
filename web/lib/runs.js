@@ -92,14 +92,16 @@ function listActive() { return [...runs.values()].filter((r) => r.status === 'ru
 function getRecord(tag) { return runs.get(tag) || null }
 function get(tag) { const r = runs.get(tag); return r ? pub(r) : null }
 
-// Test-only seam: inject a synthetic active record WITHOUT spawning run-one.sh, so
-// history's active-aware paths can be exercised deterministically. Not used by any
+// Test-only seam: inject a synthetic record WITHOUT spawning run-one.sh, so
+// history's active-aware paths can be exercised deterministically. status defaults
+// to 'running' (the live case); pass 'done'/'failed'/'cancelled' to verify that a
+// lingering finished record falls through to the archive path. Not used by any
 // production code path — start() remains the only real registration.
 function register(opts = {}) {
   const tag = history.safeTag(opts.tag)
   runs.set(tag, {
     tag, model: opts.model || 'fake', backend: opts.backend || 'claude',
-    logPath: opts.logPath || '', pid: null, status: 'running',
+    logPath: opts.logPath || '', pid: null, status: opts.status || 'running',
     startedAt: opts.startedAt || new Date().toISOString(), resume: false,
     output: [], child: null,
   })

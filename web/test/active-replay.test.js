@@ -114,3 +114,29 @@ test('readSolution for an active run reads the work copy', () => {
 
   assert.equal(require('../lib/history').readSolution('live1'), 'class L{}')
 })
+
+// A lingering finished record (done/failed/cancelled) is NOT active — it must fall
+// through to the archive path, even when a stale in-memory record exists for the tag.
+test('a done record falls through to the archive (not synthesized as active)', () => {
+  const root = tmp()
+  const { runsDir, workRoot } = useDirs(root)
+  // Archived meta + replay + transcript for 'gone1'; a work-copy replay too (ignored).
+  const jsonl = JSON.stringify({ type: 'system', subtype: 'init', model: 'sonnet', session_id: 's' }) + '\n'
+  seedRun(runsDir, 'gone1', { model: 'sonnet', result: 'success', finished: '2026-07-10T09:00:00Z' },
+    { transcript: jsonl, replays: { 'test-001.json': '{}' } })
+  seedWorkReplay(workRoot, 'gone1', 'test-001.json')
+  require('../lib/runs').register({ tag: 'gone1', status: 'done', startedAt: '2026-07-20T09:00:00Z' })
+
+  const history = require('../lib/history')
+  const row = history.list().find((r) => r.tag === 'gone1')
+  assert.ok(row && !row.active, 'listed as an archived row, not active')
+  assert.equal(row.result, 'success') // from meta, not synthesized null
+
+  const d = history.get('gone1')
+  assert.equal(d.active, undefined) // archived detail, not the synthesized active shape
+  assert.equal(d.model, 'sonnet')
+  assert.equal(d.hasTranscript, true) // archived-only field; active detail sets this false
+
+  assert.ok(history.replayPath('gone1', 'test-001.json').endsWith(path.join('runs', 'gone1', 'replays', 'test-001.json')),
+    'replay resolves under RUNS_DIR, not WORK_ROOT')
+})
