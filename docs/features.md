@@ -18,13 +18,16 @@ Start it with `make web` (default http://localhost:8930). Tabs:
   Multiple runs run concurrently, each in an isolated copy of `mcp/`.
 - **Live monitor** — per-run live transcript (assistant text, tool calls, tool results,
   extracted game scores) streamed as the run progresses; **Cancel** stops a run cleanly.
-- **History** — every archived run (`harness/runs/*/meta.json`): tag, backend, model, result,
-  turns, cost, test/submit scores, finished time. Detail: full meta, rendered transcript,
-  `solution.cs`, replay list.
+- **History** — every run: **actively-running runs appear on top** (a `running` badge, no
+  result/cost yet) followed by archived runs (`harness/runs/*/meta.json`): tag, backend, model,
+  result, turns, cost, test/submit scores, finished time. Detail: full meta, rendered transcript,
+  `solution.cs`, replay list. For a live run the detail lists its replays so far and the
+  in-progress `solution.cs`; the streaming transcript lives in the Live tab.
 - **Run management** (from a run's detail) — **Resume** (continues the session in a fresh
   isolated copy), **Promote** (restore the archive into the shared `mcp/` working tree),
   **Delete** (with confirmation). Working-tree **Reset** lives on Build/Status.
-- **Replays** — launch any archived replay in the CodinGame viewer (iframed). One at a time.
+- **Replays** — launch any replay (archived or from a live run) in the CodinGame viewer
+  (iframed). One at a time.
 - **Build / Status** — toolchain versions (dotnet/java/node), engine+solution build state,
   ollama reachability + tag count; buttons to rebuild targets and reset the working tree,
   with streamed output.

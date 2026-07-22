@@ -153,11 +153,11 @@ async function loadHistory() {
   const tb = $('#history-table tbody')
   tb.innerHTML = rows.map((r) => `<tr data-tag="${esc(r.tag)}">
     <td>${esc(r.tag)}</td><td>${esc(r.backend)}</td><td>${esc(r.model)}</td>
-    <td>${esc(r.result ?? '—')}</td><td>${esc(r.num_turns ?? '—')}</td>
+    <td>${r.status === 'running' ? '<span class="badge running">running</span>' : esc(r.result ?? '—')}</td><td>${esc(r.num_turns ?? '—')}</td>
     <td>${r.cost_usd != null ? '$' + esc(r.cost_usd) : '—'}</td>
     <td>${esc(r.tests?.last ?? (r.tests?.count || 0))}</td>
     <td>${esc(r.submits?.last ?? (r.submits?.count || 0))}</td>
-    <td>${esc((r.finished || '').replace('T', ' ').replace('Z', ''))}</td></tr>`).join('')
+    <td>${r.status === 'running' ? '<span class="badge running">running</span>' : esc((r.finished || '').replace('T', ' ').replace('Z', ''))}</td></tr>`).join('')
   $$('#history-table tbody tr').forEach((tr) => tr.addEventListener('click', () => showDetail(tr.dataset.tag)))
 }
 function showHistoryList() { $('#history-list-view').hidden = false; $('#history-detail-view').hidden = true }
@@ -182,9 +182,15 @@ async function showDetail(tag) {
     : '<li class="msg">no replays</li>'
   $$('#detail-replays [data-file]').forEach((li) => li.addEventListener('click', () => launchReplay(tag, li.dataset.file)))
   // transcript + solution (lazy but simple: load now)
-  const blocks = await api(`/api/history/${encodeURIComponent(tag)}/transcript`).catch(() => [])
   const tb = $('#detail-transcript'); tb.innerHTML = ''
-  blocks.forEach((b) => tb.appendChild(renderBlock(b)))
+  if (d.active) {
+    // Live run: the streaming transcript is the Live tab's SSE view, not a static
+    // file. Solution is best-effort from the work copy (hasSolution reflects it).
+    tb.innerHTML = '<div class="msg">This run is live — view its streaming transcript in the Live tab.</div>'
+  } else {
+    const blocks = await api(`/api/history/${encodeURIComponent(tag)}/transcript`).catch(() => [])
+    blocks.forEach((b) => tb.appendChild(renderBlock(b)))
+  }
   $('#detail-solution').textContent = d.hasSolution ? await fetch(`/api/history/${encodeURIComponent(tag)}/solution`).then((r) => r.text()) : '(no solution.cs)'
   $('#replay-frame').hidden = true
   $('#replay-hint').hidden = false

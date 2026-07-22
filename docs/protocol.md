@@ -32,15 +32,18 @@ Transcript block shapes (from `harness/render-transcript.js`): `session-start`, 
 ### History
 | Method + path | Result |
 |---|---|
-| `GET /api/history` | `[meta + {hasReplays}]`, newest `finished` first (empty dir → `[]`) |
-| `GET /api/history/:tag` | `meta + {replays[],hasSolution,hasTranscript}` |
-| `GET /api/history/:tag/transcript` | `[<block>]` |
-| `GET /api/history/:tag/solution` | `text/plain` solution.cs |
-| `GET /api/history/:tag/replays` | `["test-001.json",...]` |
+| `GET /api/history` | active runs first (synthesized: `tag,model,backend,status:"running",active:true,startedAt,finished=startedAt,hasReplays`; no `result`/`num_turns`/`cost_usd`/`tests`/`submits`), then `[meta + {hasReplays}]` archived, newest `finished` first (empty dir + no active runs → `[]`) |
+| `GET /api/history/:tag` | for a live run: `{active:true,status:"running",replays[],hasSolution,hasTranscript:false}` (replays/solution from the work copy); else `meta + {replays[],hasSolution,hasTranscript}` |
+| `GET /api/history/:tag/transcript` | `[<block>]` (archived only — 404 for a live run) |
+| `GET /api/history/:tag/solution` | `text/plain` solution.cs (work copy for a live run, archive otherwise) |
+| `GET /api/history/:tag/replays` | `["test-001.json",...]` (work copy for a live run, archive otherwise) |
 | `DELETE /api/history/:tag` | `{tag,deleted:true}` |
 
 `meta` is the object at [.wiki/harness-adapter.md](../.wiki/harness-adapter.md) — read from
-`runs/<tag>/meta.json`, never re-parsed. `tag` must match `[A-Za-z0-9._-]+`.
+`runs/<tag>/meta.json`, never re-parsed. A live run has no `meta.json` yet; its replays/solution
+come from the isolated work copy `WORK_ROOT/<tag>/` (archived only on exit). A tag that is both
+active and archived (reused tag) is listed once, as the active row. `tag` must match
+`[A-Za-z0-9._-]+`.
 
 ### Replay / status / config / manage
 | Method + path | Body | Result |
