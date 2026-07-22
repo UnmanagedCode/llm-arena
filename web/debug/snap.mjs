@@ -78,10 +78,18 @@ async function main() {
       await page.waitForTimeout(200)
       await shot('04-detail-solution')
 
+      await page.click('.subtabs button[data-sub="replay"]')
+      await page.waitForTimeout(200)
+      if (await page.$('#detail-replays li')) {
+        await page.click('#detail-replays li')
+        await page.waitForTimeout(400)
+      }
+      await shot('05-detail-replay')
+
       await clickTab('build')
       await page.waitForSelector('#toolchain li')
-      await shot('05-build-status')
-    }, { viewport: { width: 1280, height: 900 } })
+      await shot('06-build-status')
+    }, { viewport: { width: 1680, height: 1050 } })
   } finally {
     await srv.close()
     fs.rmSync(runsDir, { recursive: true, force: true })
