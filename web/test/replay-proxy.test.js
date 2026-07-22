@@ -8,8 +8,10 @@ const { createApp } = require('../server')
 
 const ECHO = path.join(__dirname, '..', 'testkit', 'proxy-echo.js')
 // Sibling main repo carries the built challenge + real replays for the gated
-// real-viewer test (RUN_REAL_REPLAY=1).
-const MAIN_REPO = path.resolve(__dirname, '../../..', 'llm-arena')
+// real-viewer test (RUN_REAL_REPLAY=1). Env-overridable for non-worktree layouts.
+const MAIN_REPO = process.env.MAIN_REPO
+  ? path.resolve(process.env.MAIN_REPO)
+  : path.resolve(__dirname, '../../..', 'llm-arena')
 
 afterEach(async () => {
   try { require('../lib/replay').stop() } catch { /* */ }
@@ -87,6 +89,7 @@ test('replay proxy: every mount strips its prefix and forwards the remainder to 
       ['/core/utils.js', 'path=/core/utils.js'], // Drawer.js ./utils.js (same dir)
       ['/graphics/ViewModule.js', 'path=/graphics/ViewModule.js'], // config.js ./graphics/*
       ['/endscreen-module/EndScreenModule.js', 'path=/endscreen-module/EndScreenModule.js'],
+      ['/entity-module/GraphicEntityModule.js', 'path=/entity-module/GraphicEntityModule.js'], // standard entity-module root (unused by this game, mounted for other games)
       ['/services/export', 'path=/services/export'], // root-absolute /services/* (export action)
       // Exact root files reached via `../` escapes from /core/Drawer.js (verbatim).
       ['/config.js', 'path=/config.js'],
@@ -148,8 +151,11 @@ test('replay proxy: 502 with a clear message when no replay server is running', 
 // inlined/bundled module names (lib/fmt, lib/os, …) the browser never fetches.
 // Requires the sibling main repo (built challenge + replay) AND the sibling
 // code-playwright project with Chromium installed. Run with: RUN_REAL_REPLAY=1.
-// Skipped by default (needs a real browser + built challenge).
-const CP_BROWSER = path.resolve(__dirname, '../../../code-playwright/browser.mjs')
+// Skipped by default (needs a real browser + built challenge). MAIN_REPO and
+// CP_BROWSER are env-overridable for non-worktree layouts.
+const CP_BROWSER = process.env.CP_BROWSER
+  ? path.resolve(process.env.CP_BROWSER)
+  : path.resolve(__dirname, '../../../code-playwright/browser.mjs')
 
 test('replay proxy: real viewer loads through the proxy with no failed same-origin fetches', { skip: process.env.RUN_REAL_REPLAY !== '1' }, async () => {
   const built = fs.existsSync(path.join(MAIN_REPO, 'mcp/bin/ReplayServer.class'))
@@ -176,6 +182,7 @@ test('replay proxy: real viewer loads through the proxy with no failed same-orig
     const origin = new URL(base).origin
     const responses = []
     const pageErrors = []
+    const requestFailures = []
     await withPage(async (page) => {
       // Record every same-origin (proxy) response; the viewer's CDN scripts
       // (jquery/angular/fonts) are cross-origin and out of scope.
@@ -184,6 +191,13 @@ test('replay proxy: real viewer loads through the proxy with no failed same-orig
         if (u.startsWith(origin)) responses.push([res.status(), new URL(u).pathname + new URL(u).search])
       })
       page.on('pageerror', (e) => pageErrors.push(String(e)))
+      // A same-origin request that fails at the network layer (proxy drops the
+      // connection with no response — the abort paths this proxy touches) emits
+      // `requestfailed`, not a `response`, so it would slip past the status filter.
+      page.on('requestfailed', (req) => {
+        const u = req.url()
+        if (u.startsWith(origin)) requestFailures.push(`${u} — ${req.failure()?.errorText || 'unknown'}`)
+      })
       await page.goto(`${base}/replay/view/test.html`, { waitUntil: 'load', timeout: 30000 })
       // The viewer postMessages the root-absolute viewerUrl to a player iframe,
       // which then dynamic-imports /core/Drawer.js → give the async graph time to
@@ -196,6 +210,7 @@ test('replay proxy: real viewer loads through the proxy with no failed same-orig
     if (failed.length) {
       assert.fail(`failed same-origin fetches through proxy:\n${failed.map(([s, p]) => `${s} ${p}`).join('\n')}`)
     }
+    assert.deepEqual(requestFailures, [], `same-origin requests failed at the network layer:\n${requestFailures.join('\n')}`)
     // Sanity: the real viewer must have pulled a non-trivial graph through the proxy,
     // and the load-bearing root-absolute + synthetic-prefix paths must all be present.
     const paths = new Set(responses.map(([, p]) => p))

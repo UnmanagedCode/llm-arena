@@ -99,7 +99,13 @@ router.use('/replay', proxyTo)
 // verified set — every path the real CodinGame viewer fetches against the app
 // origin root (empirically confirmed via a browser network crawl; see
 // test/replay-proxy.test.js). /services/* is fetched on export, not on load.
-router.all(['/core/*', '/graphics/*', '/endscreen-module/*', '/services/*'], proxyTo)
+// /entity-module/* is unused by winter-2026-exotec but is the standard
+// CodinGame entity-module root for games whose config.js imports
+// ./entity-module/GraphicEntityModule.js — mounted so a different CHALLENGE_DIR
+// doesn't 404 silently. NOTE: this set is game-specific to winter-2026-exotec;
+// pointing CHALLENGE_DIR at a game with a new root-absolute viewer dir requires
+// adding its verbatim mount here.
+router.all(['/core/*', '/graphics/*', '/endscreen-module/*', '/entity-module/*', '/services/*'], proxyTo)
 // Exact root files reached via `../` escapes from /core/Drawer.js (verbatim).
 router.get(['/config.js', '/demo.js', '/assets.js'], proxyTo)
 
