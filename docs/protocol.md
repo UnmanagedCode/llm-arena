@@ -48,7 +48,8 @@ Transcript block shapes (from `harness/render-transcript.js`): `session-start`, 
 | `POST /api/replay` | `{tag,file}` | `{tag,file,port,url,path,pid}` (stops any previous) |
 | `POST /api/replay/stop` | — | `{stopped}` |
 | `GET /api/replay/status` | — | `{tag,file,port,url,path,pid}` or `null` |
-| `GET /replay/view/*` | — | non-JSON; reverse-proxy to the live replay server (loopback `ARENA_REPLAY_PORT`), mount prefix stripped. `502` when no replay server running. |
+| `GET /replay/view/*` · `GET /replay/*` | — | non-JSON; reverse-proxy to the live replay server (loopback `ARENA_REPLAY_PORT`), **mount prefix stripped** → replay root. The iframe entry (`/replay/view/test.html`) and the viewer's parent-relative imports (`../config.js`, `../core/*` from app.js) land here. `502` when no replay server running. |
+| `GET /core/*` · `/graphics/*` · `/endscreen-module/*` · `/services/*` · `/config.js` · `/demo.js` · `/assets.js` | — | non-JSON; reverse-proxy **verbatim** (no prefix strip — these ARE the replay-root paths). The viewer issues these root-absolute against the app origin (the `viewerUrl: '/core/Drawer.js'` postMessage, and `../` escapes from `/core/Drawer.js`); they escape `/replay/view`, so they need their own mounts. `502` when no replay server running. |
 | `GET /api/status` | — | `{toolchain[],build{...},ollama{reachable,count,models}}` |
 | `GET /api/config/models` | — | `{claude:[...]}` |
 | `PUT /api/config/models` | `{add?}` / `{remove?}` | `{claude:[...]}` |

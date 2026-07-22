@@ -24,8 +24,12 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
 - **History** — every archived run from `harness/runs/*/meta.json`. Detail view: full meta,
   rendered transcript, `solution.cs`, replays, and **Resume / Promote / Delete**.
 - **Replay** — serve any archived replay through the CodinGame viewer (iframed). The viewer is
-  reverse-proxied through the app on a relative path (`/replay/view/...`) so it works when the
-  app is served over LAN/code-hub (which fronts only the app port, not the loopback replay port).
+  reverse-proxied through the app on a relative path (`/replay/view/test.html`) so it works when
+  the app is served over LAN/code-hub (which fronts only the app port, not the loopback replay
+  port). The viewer assumes origin-root serving, so the proxy mounts both the synthetic
+  `/replay/view` + `/replay` prefixes (prefix-stripped) and the root-absolute viewer paths
+  `/core/*`, `/graphics/*`, `/endscreen-module/*`, `/services/*`, `/config.js`, `/demo.js`,
+  `/assets.js` (forwarded verbatim) — see `docs/protocol.md`.
 - **Build / Status** — toolchain versions, engine/solution build state, ollama reachability;
   buttons to rebuild and to reset the working tree, with streamed output.
 
@@ -43,7 +47,7 @@ source of truth for isolation, archiving, and meta.
 | `lib/runs.js` | Start (spawn `harness/run-one.sh` detached) / cancel (process-group kill) / registry. |
 | `lib/stream.js` | Tail a transcript `.jsonl`, emit parsed blocks (reuses `harness/render-transcript.js`). |
 | `lib/history.js` | Read `runs/<tag>/meta.json` (the contract — never re-parsed), solution, replays, delete. |
-| `lib/replay.js` | Replay-server lifecycle via `make -C mcp replay` (one at a time); `routes/replay-proxy.js` reverse-proxies it at `/replay/view` (loopback only, for LAN/code-hub). |
+| `lib/replay.js` | Replay-server lifecycle via `make -C mcp replay` (one at a time); `routes/replay-proxy.js` reverse-proxies it through the app (loopback only, for LAN/code-hub). |
 | `lib/status.js` | Toolchain versions, build state (file existence), ollama tags. |
 | `lib/manage.js` | Resume / promote / reset / build (shell out to the Makefiles). |
 | `lib/models.js` | Curated editable claude model list (`data/claude-models.json`). |
@@ -63,7 +67,7 @@ test patterns). Durable gotchas: `../.wiki/web-server.md`.
 
 `PORT` (8930) · `RUNS_DIR` · `HARNESS_DIR` · `MCP_DIR` · `CHALLENGE_DIR` · `LOGS_DIR` ·
 `WORK_ROOT` · `RUN_ONE_CMD` · `MAKE` · `CLAUDE` · `OLLAMA_URL` (http://localhost:11434) ·
-`ARENA_REPLAY_PORT` (8931, loopback only — proxied to clients via the app on `/replay/view`) ·
+`ARENA_REPLAY_PORT` (8931, loopback only — proxied to clients through the app) ·
 `CLAUDE_MODELS_FILE`. Defaults resolve relative to the repo.
 
 ## Tests
