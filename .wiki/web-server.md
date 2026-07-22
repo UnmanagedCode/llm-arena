@@ -46,6 +46,32 @@ port as **argv[0]** (not a `PORT` env var); the Makefile's `PORT?=8888` is passe
 One replay server at a time (a new start stops the previous); it fails loudly if `mcp/bin` or the
 engine `target/` aren't built.
 
+The viewer is reached through a **reverse proxy** (`routes/replay-proxy.js`, mounted first in
+`server.js`), not the direct `http://localhost:8931/test.html` `url`. The direct `url` is kept in
+the `start()`/`status()` return for status display and the lib test contract, but the iframe uses
+the relative `path` (`/replay/view/test.html`) so it traverses the same origin that serves the
+app — which is what makes it work behind the code-hub LAN proxy that fronts only the app port
+(8930), never the loopback replay port (8931).
+
+The CodinGame viewer assumes it is served at the **origin root**, so a single prefix mount is not
+enough: it issues both parent-relative refs (`app.js` → `../config.js`) and root-absolute refs
+(`viewerUrl: '/core/Drawer.js'`, `config.js` → `./graphics/*`, `/services/*`). The proxy therefore
+mounts two kinds of path:
+- **Strip mounts** (`router.use`, Express strips the prefix → replay root): `/replay/view/*`
+  (iframe entry + the page-relative tree: app.js, lib/, game.json, assets) and `/replay/*`
+  (the `../` escapes from app.js / config.js, e.g. `/replay/core/*`).
+- **Verbatim mounts** (`router.all`/`router.get`, route handlers do NOT strip — `req.url` keeps
+  the prefix, which IS the real replay-root path): `/core/*`, `/graphics/*`,
+  `/endscreen-module/*`, `/services/*`, and exact `/config.js`, `/demo.js`, `/assets.js`. These
+  are the root-absolute refs resolved against the app origin; they escape `/replay/view`.
+
+This is the gotcha: the root-absolute refs are NOT served under `/replay/view` — they escape it to
+the app root, so they need their own mounts, and those paths must be forwarded verbatim (the
+replay server serves `/core/Drawer.js` at `/core/Drawer.js`, not `/Drawer.js`). Verified
+end-to-end with a headless-Chromium network crawl: 85 same-origin viewer fetches, all 200
+(see `web/test/replay-proxy.test.js`, `RUN_REAL_REPLAY=1`). `502` when no replay server is
+running; hop-by-hop headers are stripped in both directions (RFC 7230).
+
 ## Transcript rendering is node, shared by archive + web
 
 `harness/render-transcript.js` (`parseRecords`/`blocksToMarkdown`, ported from `jsonl_to_md.py`)
