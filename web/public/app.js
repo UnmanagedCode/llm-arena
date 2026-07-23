@@ -69,23 +69,74 @@ function updateBackendFields() {
   $('#or-fields').style.display = (backendSel.value === 'openrouter') ? '' : 'none'
 }
 
+// Pure decision: which backend should a managed-card click switch to, given the
+// current #backend value? null = leave it. An ollama tag is only valid on the
+// ollama backend, so an ollama-card click targets ollama (unless already there).
+// The claude list is shared by the claude + openrouter backends, so a claude-card
+// click only switches away from ollama (→ claude) and leaves openrouter alone.
+function targetBackend(card, current) {
+  if (card === 'ollama') return current === 'ollama' ? null : 'ollama'
+  return current === 'ollama' ? 'claude' : null
+}
+
+// Select a managed entry into the start form, switching backend per
+// targetBackend() (which also re-fetches the datalist + toggles #or-fields).
+function useModel(card, model) {
+  $('#model').value = model
+  const target = targetBackend(card, backendSel.value)
+  if (target) {
+    backendSel.value = target
+    updateBackendFields()
+    loadModelOptions()
+  }
+  $('#model').focus()
+}
+
+// Build a clickable managed-model <li> via the DOM API. User-controlled ids go
+// through dataset/textContent (safe, full-fidelity) — never interpolated into
+// attribute strings, since esc() only handles &<> and would let a quote break
+// out of an attribute (injection) or truncate the value on read. remove is a
+// distinct stopPropagation control so it never also selects.
+function buildModelRow(card, { model, label, contextWindow }, onRemove) {
+  const li = document.createElement('li')
+  li.dataset.use = model
+  li.title = 'click to use ' + model
+  li.addEventListener('click', () => useModel(card, li.dataset.use))
+  const name = document.createElement('span')
+  name.className = 'model-name'
+  name.textContent = model
+  li.appendChild(name)
+  if (label) {
+    const em = document.createElement('em')
+    em.textContent = label
+    li.appendChild(em)
+  }
+  if (contextWindow != null) {
+    const small = document.createElement('small')
+    small.textContent = contextWindow + ' tok'
+    li.appendChild(small)
+  }
+  const rm = document.createElement('button')
+  rm.type = 'button'
+  rm.className = 'link'
+  rm.textContent = 'remove'
+  rm.addEventListener('click', async (e) => {
+    e.stopPropagation()
+    await onRemove()
+  })
+  li.appendChild(rm)
+  return li
+}
+
 async function loadModelManager() {
   const ul = $('#model-list')
   const { claude } = await api('/api/config/models')
-  // Whole entry is clickable to select the model into the start form (the
-  // claude list is shared by claude + openrouter, so the backend is left as-is).
-  // remove is a distinct control that stops propagation so it never also selects.
-  ul.innerHTML = claude.map((m) =>
-    `<li data-use="${esc(m)}" title="click to use ${esc(m)}"><span class="model-name">${esc(m)}</span><button data-rm="${esc(m)}" class="link">remove</button></li>`).join('')
-  $$('#model-list li').forEach((li) => li.addEventListener('click', () => {
-    $('#model').value = li.dataset.use
-    $('#model').focus()
-  }))
-  $$('#model-list [data-rm]').forEach((b) => b.addEventListener('click', async (e) => {
-    e.stopPropagation()
-    await api('/api/config/models', { method: 'PUT', body: { remove: b.dataset.rm } })
-    loadModelManager(); loadModelOptions()
-  }))
+  ul.replaceChildren(...claude.map((m) =>
+    buildModelRow('claude', { model: m }, async () => {
+      await api('/api/config/models', { method: 'PUT', body: { remove: m } })
+      loadModelManager(); loadModelOptions()
+    })
+  ))
 }
 $('#add-model').addEventListener('click', async () => {
   const v = $('#new-model').value.trim()
@@ -98,25 +149,12 @@ $('#add-model').addEventListener('click', async () => {
 async function loadOllamaModelManager() {
   const ul = $('#ollama-model-list')
   const { ollama } = await api('/api/config/models')
-  // Clicking an ollama entry selects it AND switches the backend to ollama (an
-  // ollama tag is only valid there), then re-fetches the datalist + hides the
-  // openrouter-only #or-fields via updateBackendFields().
-  ul.innerHTML = ollama.map((e) =>
-    `<li data-use="${esc(e.model)}" title="click to use ${esc(e.model)}"><span class="model-name">${esc(e.model)}</span><em>${esc(e.label || '')}</em>${e.contextWindow != null ? `<small>${esc(e.contextWindow)} tok</small>` : ''}<button data-rm="${esc(e.model)}" class="link">remove</button></li>`).join('')
-  $$('#ollama-model-list li').forEach((li) => li.addEventListener('click', () => {
-    $('#model').value = li.dataset.use
-    if (backendSel.value !== 'ollama') {
-      backendSel.value = 'ollama'
-      updateBackendFields()
-      loadModelOptions()
-    }
-    $('#model').focus()
-  }))
-  $$('#ollama-model-list [data-rm]').forEach((b) => b.addEventListener('click', async (e) => {
-    e.stopPropagation()
-    await api('/api/config/models', { method: 'PUT', body: { ollamaRemove: b.dataset.rm } })
-    loadOllamaModelManager(); loadModelOptions()
-  }))
+  ul.replaceChildren(...ollama.map((e) =>
+    buildModelRow('ollama', { model: e.model, label: e.label, contextWindow: e.contextWindow }, async () => {
+      await api('/api/config/models', { method: 'PUT', body: { ollamaRemove: e.model } })
+      loadOllamaModelManager(); loadModelOptions()
+    })
+  ))
 }
 $('#add-ollama-model').addEventListener('click', async () => {
   const model = $('#new-ollama-model').value.trim()
