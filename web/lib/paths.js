@@ -22,6 +22,7 @@ module.exports = function paths() {
     OLLAMA_URL: process.env.OLLAMA_URL || 'http://localhost:11434',
     REPLAY_PORT: parseInt(process.env.ARENA_REPLAY_PORT || '8931', 10),
     MODELS_FILE: process.env.CLAUDE_MODELS_FILE || path.join(__dirname, '..', 'data', 'claude-models.json'),
+    OLLAMA_MODELS_FILE: process.env.OLLAMA_MODELS_FILE || path.join(__dirname, '..', 'data', 'ollama-models.json'),
     PORT: parseInt(process.env.PORT || '8930', 10),
   }
 }

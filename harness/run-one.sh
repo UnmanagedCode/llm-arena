@@ -12,7 +12,11 @@
 #   TAG                (required) archive/workdir name
 #   MODEL              (required) model id/alias
 #   LOG                (required) transcript path to write (rel to harness/, or abs)
-#   BACKEND            claude|ollama            (default claude)
+#   BACKEND            claude|ollama|openrouter (default claude)
+#   OPENROUTER_BASE_URL             (openrouter) Anthropic-skin base url
+#                      (default https://openrouter.ai/api — no /v1 suffix)
+#   OPENROUTER_API_KEY              (openrouter, required) sk-or-… api key
+#   OPENROUTER_AUTO_COMPACT_WINDOW  (openrouter, required) auto-compact size, raw tokens
 #   MAX_BUDGET         USD per run, empty = no cap (default 10)
 #   ARENA_TEST_LIMIT   max test calls           (default 50)
 #   ARENA_SUBMIT_LIMIT max submit calls         (default 5)
@@ -47,9 +51,16 @@ CLAUDE="${CLAUDE:-$(command -v claude 2>/dev/null || ls /home/node/.vscode-serve
 RESUME_SID="${RESUME_SID:-}"
 STARTED="${STARTED:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 
-case "$BACKEND" in claude|ollama) ;; *) echo "unknown backend '$BACKEND' (use claude|ollama)"; exit 2;; esac
-[ "$BACKEND" != claude ] || [ -n "$CLAUDE" ] || { echo "claude binary not found (set CLAUDE=...)"; exit 1; }
+case "$BACKEND" in claude|ollama|openrouter) ;; *) echo "unknown backend '$BACKEND' (use claude|ollama|openrouter)"; exit 2;; esac
+# openrouter runs the same claude CLI as claude, so both need the binary.
+{ [ "$BACKEND" = claude ] || [ "$BACKEND" = openrouter ]; } && { [ -n "$CLAUDE" ] || { echo "claude binary not found (set CLAUDE=...)"; exit 1; }; }
 [ "$BACKEND" != ollama ] || command -v ollama >/dev/null || { echo "ollama not found (needed for BACKEND=ollama)"; exit 1; }
+if [ "$BACKEND" = openrouter ]; then
+  [ -n "${OPENROUTER_API_KEY:-}" ] || { echo "openrouter requires OPENROUTER_API_KEY"; exit 1; }
+  [ -n "${OPENROUTER_AUTO_COMPACT_WINDOW:-}" ] || { echo "openrouter requires OPENROUTER_AUTO_COMPACT_WINDOW"; exit 1; }
+  case "${OPENROUTER_AUTO_COMPACT_WINDOW}" in ''|*[!0-9]*) echo "openrouter requires a positive integer OPENROUTER_AUTO_COMPACT_WINDOW"; exit 1;; esac
+  [ "${OPENROUTER_AUTO_COMPACT_WINDOW}" -gt 0 ] || { echo "openrouter requires a positive integer OPENROUTER_AUTO_COMPACT_WINDOW"; exit 1; }
+fi
 [ -f "$MCP_SRC/server.js" ] || { echo "mcp server not found at $MCP_SRC"; exit 1; }
 
 if [ -n "$RESUME_SID" ]; then PROMPT="${PROMPT:-resume-prompt.md}"; else PROMPT="${PROMPT:-start-prompt.md}"; fi
@@ -116,7 +127,21 @@ cat > "$w/mcp.json" <<EOF
 EOF
 
 # Launcher seam (mirrors harness/Makefile $(LAUNCH)); see .wiki/harness-adapter.md.
-if [ "$BACKEND" = ollama ]; then launcher=(ollama launch claude --model "$MODEL" --yes --); else launcher=("$CLAUDE"); fi
+if [ "$BACKEND" = ollama ]; then
+  launcher=(ollama launch claude --model "$MODEL" --yes --)
+elif [ "$BACKEND" = openrouter ]; then
+  # openrouter speaks the Anthropic API via OpenRouter's "Anthropic skin": point
+  # the same claude CLI at it with env vars (no launcher prefix). ANTHROPIC_API_KEY
+  # must be explicitly empty or Claude Code falls back to Anthropic. Exported so the
+  # child inherits them.
+  export ANTHROPIC_BASE_URL="${OPENROUTER_BASE_URL:-https://openrouter.ai/api}"
+  export ANTHROPIC_AUTH_TOKEN="${OPENROUTER_API_KEY}"
+  export ANTHROPIC_API_KEY=""
+  export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${OPENROUTER_AUTO_COMPACT_WINDOW}"
+  launcher=("$CLAUDE")
+else
+  launcher=("$CLAUDE")
+fi
 
 # Expose the isolated workdir to the child. Real claude ignores this; the test
 # fake uses it to simulate the arena writing replays into the isolated tree.

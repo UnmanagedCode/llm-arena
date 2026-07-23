@@ -24,6 +24,18 @@ function run() {
       fs.writeFileSync(path.join(wd, 'replays', 'test-001.json'), JSON.stringify({ agents: [{ index: 0 }, { index: 1 }] }))
     } catch { /* best effort */ }
   }
+  // When asked, snapshot the selected env the child received — lets the
+  // openrouter test assert run-one.sh exported the right Anthropic-skin vars.
+  // Written to FAKE_DUMP_PATH (outside the work copy, which run-one.sh removes on
+  // archive) when set, else into the work copy.
+  if (process.env.FAKE_DUMP_ENV === '1' && process.env.FAKE_DUMP_PATH) {
+    try {
+      const keys = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY', 'CLAUDE_CODE_AUTO_COMPACT_WINDOW', 'OPENROUTER_BASE_URL']
+      const snap = {}
+      for (const k of keys) snap[k] = process.env[k] === undefined ? null : process.env[k]
+      fs.writeFileSync(process.env.FAKE_DUMP_PATH, JSON.stringify(snap, null, 2))
+    } catch { /* best effort */ }
+  }
   const emit = (o) => process.stdout.write(JSON.stringify(o) + '\n')
   emit({ type: 'system', subtype: 'init', model, session_id: sid, cwd: wd || '.', mcp_servers: [{ name: 'arena' }] })
   emit({ type: 'assistant', message: { content: [{ type: 'text', text: 'starting' }, { type: 'tool_use', id: 't1', name: 'mcp__arena__test' }] } })

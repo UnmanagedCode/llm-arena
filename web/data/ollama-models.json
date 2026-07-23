@@ -1,0 +1,9 @@
+[
+  { "model": "deepseek-v4-flash:cloud", "label": "DeepSeek V4 Flash", "contextWindow": 1000000 },
+  { "model": "qwen3.5:cloud", "label": "Qwen3.5", "contextWindow": 256000 },
+  { "model": "glm-5.2:cloud", "label": "GLM-5.2", "contextWindow": 1000000 },
+  { "model": "deepseek-v4-pro:cloud", "label": "DeepSeek V4 Pro", "contextWindow": 1000000 },
+  { "model": "kimi-k2.7-code:cloud", "label": "Kimi K2.7 Code", "contextWindow": 256000 },
+  { "model": "minimax-m3:cloud", "label": "MiniMax M3", "contextWindow": 1000000 },
+  { "model": "mistral-large-3:675b-cloud", "label": "Mistral Large 3", "contextWindow": 256000 }
+]

@@ -27,6 +27,7 @@
             <select name="backend" id="backend">
               <option value="claude">claude</option>
               <option value="ollama">ollama</option>
+              <option value="openrouter">openrouter</option>
             </select>
           </label>
           <label>Model
@@ -48,6 +49,17 @@
             <input name="submitLimit" type="number" min="0" placeholder="5" />
           </label>
         </div>
+        <div class="row" id="or-fields" style="display:none">
+          <label>API key
+            <input name="openrouterApiKey" id="openrouterApiKey" type="password" autocomplete="off" />
+          </label>
+          <label>Auto-compact (tokens)
+            <input name="openrouterAutoCompact" id="openrouterAutoCompact" type="number" min="1" placeholder="1000000" />
+          </label>
+          <label>Base URL
+            <input name="openrouterBaseUrl" id="openrouterBaseUrl" type="text" value="https://openrouter.ai/api" />
+          </label>
+        </div>
         <div class="row">
           <button type="submit" class="primary">Start run</button>
           <span id="start-msg" class="msg"></span>
@@ -60,6 +72,17 @@
         <div class="row">
           <input id="new-model" placeholder="add a model id/alias" />
           <button id="add-model">Add</button>
+        </div>
+      </details>
+
+      <details class="card" id="ollama-model-manager">
+        <summary>Manage ollama model list</summary>
+        <ul id="ollama-model-list"></ul>
+        <div class="row">
+          <input id="new-ollama-model" placeholder="model tag" />
+          <input id="new-ollama-label" placeholder="label (optional)" />
+          <input id="new-ollama-ctx" type="number" min="1" placeholder="contextWindow (tokens)" />
+          <button id="add-ollama-model">Add</button>
         </div>
       </details>
     </section>
