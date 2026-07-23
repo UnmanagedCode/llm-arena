@@ -11,8 +11,10 @@ The Start-tab "Manage … model list" cards (`<details id="model-manager">` clau
 the start form's `#model` (`app.js` `loadModelManager`/`loadOllamaModelManager`). The whole
 `<li>` is the click target; `remove` is a separate `stopPropagation` control. Selection is
 **backend-aware**: an ollama-card click also sets `#backend` to `ollama` and re-fetches the
-datalist (an ollama tag is only valid there); a claude-card click leaves the backend as-is,
-because the claude list is shared by the claude **and** openrouter backends. The `<datalist>`
+datalist (an ollama tag is only valid there); a claude-card click switches `#backend` to
+`claude` only when it's currently `ollama`, and leaves it untouched otherwise (`claude` or
+`openrouter`) — the claude list is shared by the claude **and** openrouter backends, so an
+openrouter selection is never disturbed. The `<datalist>`
 suggestions (`loadModelOptions`) are independent and already re-fetch on init, backend change,
 and after every add/remove. The layout is responsive: `.split` is a CSS grid that stacks at
 ≤880px, the history table scrolls horizontally inside `.table-scroll` at `min-width:640px`, and

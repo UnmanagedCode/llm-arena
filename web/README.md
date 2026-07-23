@@ -23,9 +23,10 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   the same `claude` CLI as `claude`, pointed at OpenRouter's Anthropic-compatible API via env —
   see Backends below. Concurrent runs are isolated (each gets its own copy of `mcp/`).
   The "Manage … model list" cards are **click-to-select**: clicking a managed entry fills the
-  Model field. An ollama-card click also switches the backend to ollama (and re-fetches
-  suggestions); a claude-card click leaves the backend as-is (the claude list is shared by
-  claude and openrouter). Each entry's `remove` is a separate control.
+  Model field. An ollama-card click also switches Backend to ollama (and re-fetches
+  suggestions); a claude-card click switches Backend to claude only if it's currently ollama
+  (openrouter is left untouched, since the claude list is shared by claude and openrouter).
+  Each entry's `remove` is a separate control.
 - **Live** — active runs stream their transcript (assistant text, tool calls, tool results,
   game scores) as they happen; **Cancel** kills the run cleanly (partial archive).
 - **History** — every archived run from `harness/runs/*/meta.json`. Detail view: full meta,
