@@ -41,17 +41,32 @@ function showTab(name) {
 
 // ---- start form + models ----
 const backendSel = $('#backend')
-backendSel.addEventListener('change', loadModelOptions)
+backendSel.addEventListener('change', () => { loadModelOptions(); updateBackendFields() })
 
 async function loadModelOptions() {
   const dl = $('#model-options')
   const backend = backendSel.value
   let ids = []
   try {
-    if (backend === 'claude') ids = (await api('/api/config/models')).claude
-    else { const s = await api('/api/status'); ids = s.ollama.reachable ? s.ollama.models : [] }
+    // claude and openrouter route Anthropic models → the curated claude list is
+    // the suggestion source. ollama merges the curated ollama tags (first) with
+    // any live daemon tags not already present.
+    if (backend === 'ollama') {
+      const cfg = await api('/api/config/models')
+      ids = cfg.ollama.map((e) => e.model)
+      const s = await api('/api/status')
+      if (s.ollama.reachable) for (const m of s.ollama.models) if (!ids.includes(m)) ids.push(m)
+    } else {
+      ids = (await api('/api/config/models')).claude
+    }
   } catch { ids = [] }
   dl.innerHTML = ids.map((m) => `<option value="${esc(m)}"></option>`).join('')
+}
+
+// openrouter-only fields (api key, auto-compact, base url) — hidden unless that
+// backend is selected.
+function updateBackendFields() {
+  $('#or-fields').style.display = (backendSel.value === 'openrouter') ? '' : 'none'
 }
 
 async function loadModelManager() {
@@ -71,6 +86,28 @@ $('#add-model').addEventListener('click', async () => {
   loadModelManager(); loadModelOptions()
 })
 
+async function loadOllamaModelManager() {
+  const ul = $('#ollama-model-list')
+  const { ollama } = await api('/api/config/models')
+  ul.innerHTML = ollama.map((e) =>
+    `<li><span>${esc(e.model)}</span><em>${esc(e.label || '')}</em>${e.contextWindow != null ? `<small>${esc(e.contextWindow)} tok</small>` : ''}<button data-rm="${esc(e.model)}" class="link">remove</button></li>`).join('')
+  $$('#ollama-model-list [data-rm]').forEach((b) => b.addEventListener('click', async () => {
+    await api('/api/config/models', { method: 'PUT', body: { ollamaRemove: b.dataset.rm } })
+    loadOllamaModelManager(); loadModelOptions()
+  }))
+}
+$('#add-ollama-model').addEventListener('click', async () => {
+  const model = $('#new-ollama-model').value.trim()
+  if (!model) return
+  const label = $('#new-ollama-label').value.trim()
+  const ctx = $('#new-ollama-ctx').value
+  const entry = { model, label }
+  if (ctx !== '') entry.contextWindow = Number(ctx)
+  await api('/api/config/models', { method: 'PUT', body: { ollamaAdd: entry } })
+  $('#new-ollama-model').value = ''; $('#new-ollama-label').value = ''; $('#new-ollama-ctx').value = ''
+  loadOllamaModelManager(); loadModelOptions()
+})
+
 $('#start-form').addEventListener('submit', async (e) => {
   e.preventDefault()
   const f = e.target
@@ -78,9 +115,18 @@ $('#start-form').addEventListener('submit', async (e) => {
     backend: f.backend.value, model: f.model.value.trim(), tag: f.tag.value.trim(),
     maxBudget: f.maxBudget.value, testLimit: f.testLimit.value, submitLimit: f.submitLimit.value,
   }
+  // openrouter-only: send the secret + base url + auto-compact only for that
+  // backend, and clear the key from the DOM right after so it can't linger for a
+  // later non-openrouter run.
+  if (body.backend === 'openrouter') {
+    body.openrouterApiKey = f.openrouterApiKey.value
+    body.openrouterAutoCompact = f.openrouterAutoCompact.value
+    body.openrouterBaseUrl = f.openrouterBaseUrl.value
+  }
   const msg = $('#start-msg')
   try {
     const r = await api('/api/runs', { method: 'POST', body })
+    f.openrouterApiKey.value = ''
     msg.textContent = `Started ${r.tag}`; msg.className = 'msg ok'
     showTab('live'); selectRun(r.tag)
   } catch (err) { msg.textContent = err.message; msg.className = 'msg err' }
@@ -257,5 +303,5 @@ async function runStreamAction(url, body) {
 }
 
 // ---- init ----
-loadModelOptions(); loadModelManager(); loadActive()
+loadModelOptions(); loadModelManager(); loadOllamaModelManager(); updateBackendFields(); loadActive()
 setInterval(() => { if ($('#tab-live').classList.contains('active')) loadActive() }, 4000)

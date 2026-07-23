@@ -16,9 +16,12 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
 
 ## What you can do (tabs)
 
-- **Start** — launch a run: backend (claude/ollama), model (curated editable combobox;
-  ollama models fetched live), tag, `MAX_BUDGET`, `ARENA_TEST_LIMIT`, `ARENA_SUBMIT_LIMIT`.
-  Concurrent runs are isolated (each gets its own copy of `mcp/`).
+- **Start** — launch a run: backend (`claude` / `ollama` / `openrouter`), model (free-text
+  combobox of suggestions), tag, `MAX_BUDGET`, `ARENA_TEST_LIMIT`, `ARENA_SUBMIT_LIMIT`.
+  `openrouter` adds three fields: **API key** (password, cleared from the form after submit),
+  **Auto-compact (tokens)**, and **Base URL** (prefilled `https://openrouter.ai/api`). It runs
+  the same `claude` CLI as `claude`, pointed at OpenRouter's Anthropic-compatible API via env —
+  see Backends below. Concurrent runs are isolated (each gets its own copy of `mcp/`).
 - **Live** — active runs stream their transcript (assistant text, tool calls, tool results,
   game scores) as they happen; **Cancel** kills the run cleanly (partial archive).
 - **History** — every archived run from `harness/runs/*/meta.json`. Detail view: full meta,
@@ -51,6 +54,7 @@ source of truth for isolation, archiving, and meta.
 | `lib/status.js` | Toolchain versions, build state (file existence), ollama tags. |
 | `lib/manage.js` | Resume / promote / reset / build (shell out to the Makefiles). |
 | `lib/models.js` | Curated editable claude model list (`data/claude-models.json`). |
+| `lib/ollama-models.js` | Curated editable ollama model list (`data/ollama-models.json`; entries `{model,label,contextWindow}`). |
 | `routes/*.js` | Thin HTTP routers → lib. `public/*` is the vanilla-JS SPA. |
 
 Key seams and contracts:
@@ -68,7 +72,26 @@ test patterns). Durable gotchas: `../.wiki/web-server.md`.
 `PORT` (8930) · `RUNS_DIR` · `HARNESS_DIR` · `MCP_DIR` · `CHALLENGE_DIR` · `LOGS_DIR` ·
 `WORK_ROOT` · `RUN_ONE_CMD` · `MAKE` · `CLAUDE` · `OLLAMA_URL` (http://localhost:11434) ·
 `ARENA_REPLAY_PORT` (8931, loopback only — proxied to clients through the app) ·
-`CLAUDE_MODELS_FILE`. Defaults resolve relative to the repo.
+`CLAUDE_MODELS_FILE` · `OLLAMA_MODELS_FILE`. Defaults resolve relative to the repo.
+
+## Backends
+
+A run is launched by a backend-selected argv (the `BACKEND` seam in `harness/run-one.sh`):
+
+- **claude** — runs the `claude` CLI directly. Curated editable model list from
+  `data/claude-models.json` (`lib/models.js`); the start form suggests them in a free-text combobox.
+- **ollama** — runs `ollama launch claude …` (ollama sets the localhost Anthropic-compatible
+  endpoint/auth). Model suggestions merge the curated ollama list (`data/ollama-models.json`,
+  seeded from code-conductor's cloud catalog: entries `{model,label,contextWindow}`) first, then
+  any live daemon tags not already present. Both the claude and ollama lists are editable from the
+  Start tab ("Manage … model list" cards; `PUT /api/config/models`).
+- **openrouter** — runs the same `claude` CLI as claude, but exports env so Claude Code targets
+  OpenRouter's Anthropic-compatible API ("Anthropic skin"): `ANTHROPIC_BASE_URL` (Base URL field,
+  default `https://openrouter.ai/api` — no `/v1` suffix), `ANTHROPIC_AUTH_TOKEN` (the API key),
+  `ANTHROPIC_API_KEY=""` (explicitly empty so Claude Code doesn't fall back to Anthropic), and
+  `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (Auto-compact field, raw tokens). Requires a non-empty API
+  key and a positive-integer auto-compact window; the key is a launch-time secret — never written
+  to the run record, the API response, or the archived `meta.json`/transcript.
 
 ## Tests
 

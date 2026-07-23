@@ -27,7 +27,19 @@ function start(opts) {
   const model = String(opts.model || '').trim()
   if (!model) throw new HttpError(400, 'model is required')
   const backend = opts.backend || 'claude'
-  if (!['claude', 'ollama'].includes(backend)) throw new HttpError(400, `invalid backend '${backend}'`)
+  if (!['claude', 'ollama', 'openrouter'].includes(backend)) throw new HttpError(400, `invalid backend '${backend}'`)
+
+  let openrouterKey = null
+  let openrouterCompact = null
+  if (backend === 'openrouter') {
+    openrouterKey = String(opts.openrouterApiKey || '').trim()
+    if (!openrouterKey) throw new HttpError(400, 'openrouter api key is required')
+    const compact = String(opts.openrouterAutoCompact ?? '').trim()
+    if (!compact) throw new HttpError(400, 'openrouter auto-compact window is required')
+    const n = Number(compact)
+    if (!Number.isInteger(n) || n <= 0) throw new HttpError(400, 'openrouter auto-compact window must be a positive integer')
+    openrouterCompact = n
+  }
 
   fs.mkdirSync(P.LOGS_DIR, { recursive: true })
   const logPath = path.join(P.LOGS_DIR, `web-${stamp()}-${tag}.jsonl`)
@@ -41,6 +53,13 @@ function start(opts) {
   if (opts.submitLimit != null && opts.submitLimit !== '') env.ARENA_SUBMIT_LIMIT = String(opts.submitLimit)
   if (P.CLAUDE) env.CLAUDE = P.CLAUDE
   if (opts.resumeSid) env.RESUME_SID = opts.resumeSid
+  // openrouter env for the run-one.sh launcher (never stored on the record or
+  // echoed back; the api key is a launch-time secret).
+  if (backend === 'openrouter') {
+    env.OPENROUTER_API_KEY = openrouterKey
+    env.OPENROUTER_AUTO_COMPACT_WINDOW = String(openrouterCompact)
+    if (opts.openrouterBaseUrl != null && opts.openrouterBaseUrl !== '') env.OPENROUTER_BASE_URL = String(opts.openrouterBaseUrl)
+  }
 
   const child = spawn('bash', [P.RUN_ONE], { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const rec = {

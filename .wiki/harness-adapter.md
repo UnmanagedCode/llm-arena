@@ -21,6 +21,16 @@ over and `web/lib/runs.js` spawns; see [web-server.md](web-server.md)):
   incl. --model M>`. `ollama launch` sets the localhost Anthropic-compatible endpoint/auth and
   re-injects `--model` into the child (the forwarded duplicate is harmless); `--yes` skips an
   interactive confirm that would hang a piped headless spawn.
+- `BACKEND=openrouter` → `<claude-bin> <CLAUDE_ARGS>` (same as claude — no launcher prefix), but
+  `run-one.sh` first exports env so Claude Code targets OpenRouter's Anthropic-compatible API
+  ("Anthropic skin"): `ANTHROPIC_BASE_URL` (from `OPENROUTER_BASE_URL`, default
+  `https://openrouter.ai/api` — no `/v1` suffix, that's the OpenAI endpoint), `ANTHROPIC_AUTH_TOKEN`
+  (from `OPENROUTER_API_KEY`), `ANTHROPIC_API_KEY=""` (must be explicitly empty, not unset, or Claude
+  Code falls back to Anthropic), and `CLAUDE_CODE_AUTO_COMPACT_WINDOW` (from
+  `OPENROUTER_AUTO_COMPACT_WINDOW`). Requires a non-empty api key and a positive-integer
+  auto-compact window; the key is a launch-time secret — it is **not** stored on the run record,
+  echoed by the API, or written to the archived `meta.json`/transcript (the `buildMeta` contract in
+  `harness/summarize.js` has no auth field, by design).
 
 `make print-cmd BACKEND=<b> MODEL=<m>` prints the exact argv for either backend **without** the
 binary installed and without spending — the offline verification path. Only an *actual* ollama run
@@ -29,6 +39,12 @@ requires the `ollama` binary (checked in the `run`/`resume`/parallel recipes, no
 A new backend implements one thing: a launcher prefix that makes the child speak the transcript
 contract below on stdout. `run-parallel.sh` per-run entries select it via `<tag>=<backend>:<model>`
 (see the glossary gotcha on colon-bearing model tags).
+
+> **openrouter scope note:** `openrouter` is wired only in `harness/run-one.sh` (the web/`run-one.sh`
+> path that `web/lib/runs.js` spawns). It is **not** wired in `harness/Makefile` or `run-parallel.sh`:
+> the Makefile `run`/`parallel` targets launch `$(LAUNCH)` directly with no env-injection seam, so an
+> openrouter run there would hit Anthropic (broken). `openrouter` is env-driven, not prefix-driven, so
+> it does not fit the Makefile's `<backend>:<model>` grammar; the web form is the supported entrypoint.
 
 ## 2. Stream-json transcript contract
 
