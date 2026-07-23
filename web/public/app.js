@@ -72,8 +72,17 @@ function updateBackendFields() {
 async function loadModelManager() {
   const ul = $('#model-list')
   const { claude } = await api('/api/config/models')
-  ul.innerHTML = claude.map((m) => `<li><span>${esc(m)}</span><button data-rm="${esc(m)}" class="link">remove</button></li>`).join('')
-  $$('#model-list [data-rm]').forEach((b) => b.addEventListener('click', async () => {
+  // Whole entry is clickable to select the model into the start form (the
+  // claude list is shared by claude + openrouter, so the backend is left as-is).
+  // remove is a distinct control that stops propagation so it never also selects.
+  ul.innerHTML = claude.map((m) =>
+    `<li data-use="${esc(m)}" title="click to use ${esc(m)}"><span class="model-name">${esc(m)}</span><button data-rm="${esc(m)}" class="link">remove</button></li>`).join('')
+  $$('#model-list li').forEach((li) => li.addEventListener('click', () => {
+    $('#model').value = li.dataset.use
+    $('#model').focus()
+  }))
+  $$('#model-list [data-rm]').forEach((b) => b.addEventListener('click', async (e) => {
+    e.stopPropagation()
     await api('/api/config/models', { method: 'PUT', body: { remove: b.dataset.rm } })
     loadModelManager(); loadModelOptions()
   }))
@@ -89,9 +98,22 @@ $('#add-model').addEventListener('click', async () => {
 async function loadOllamaModelManager() {
   const ul = $('#ollama-model-list')
   const { ollama } = await api('/api/config/models')
+  // Clicking an ollama entry selects it AND switches the backend to ollama (an
+  // ollama tag is only valid there), then re-fetches the datalist + hides the
+  // openrouter-only #or-fields via updateBackendFields().
   ul.innerHTML = ollama.map((e) =>
-    `<li><span>${esc(e.model)}</span><em>${esc(e.label || '')}</em>${e.contextWindow != null ? `<small>${esc(e.contextWindow)} tok</small>` : ''}<button data-rm="${esc(e.model)}" class="link">remove</button></li>`).join('')
-  $$('#ollama-model-list [data-rm]').forEach((b) => b.addEventListener('click', async () => {
+    `<li data-use="${esc(e.model)}" title="click to use ${esc(e.model)}"><span class="model-name">${esc(e.model)}</span><em>${esc(e.label || '')}</em>${e.contextWindow != null ? `<small>${esc(e.contextWindow)} tok</small>` : ''}<button data-rm="${esc(e.model)}" class="link">remove</button></li>`).join('')
+  $$('#ollama-model-list li').forEach((li) => li.addEventListener('click', () => {
+    $('#model').value = li.dataset.use
+    if (backendSel.value !== 'ollama') {
+      backendSel.value = 'ollama'
+      updateBackendFields()
+      loadModelOptions()
+    }
+    $('#model').focus()
+  }))
+  $$('#ollama-model-list [data-rm]').forEach((b) => b.addEventListener('click', async (e) => {
+    e.stopPropagation()
     await api('/api/config/models', { method: 'PUT', body: { ollamaRemove: b.dataset.rm } })
     loadOllamaModelManager(); loadModelOptions()
   }))

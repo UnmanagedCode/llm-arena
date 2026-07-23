@@ -110,13 +110,15 @@
     <section id="tab-history" class="tab">
       <h2>History</h2>
       <div id="history-list-view">
-        <table id="history-table">
-          <thead><tr>
-            <th>tag</th><th>backend</th><th>model</th><th>result</th>
-            <th>turns</th><th>cost</th><th>tests</th><th>submits</th><th>finished</th>
-          </tr></thead>
-          <tbody></tbody>
-        </table>
+        <div class="table-scroll">
+          <table id="history-table">
+            <thead><tr>
+              <th>tag</th><th>backend</th><th>model</th><th>result</th>
+              <th>turns</th><th>cost</th><th>tests</th><th>submits</th><th>finished</th>
+            </tr></thead>
+            <tbody></tbody>
+          </table>
+        </div>
         <p id="history-empty" class="msg" hidden>No archived runs yet.</p>
       </div>
 
