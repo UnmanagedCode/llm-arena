@@ -345,6 +345,14 @@ $('#promote-run').addEventListener('click', async () => {
 let matchId = null
 let matchStream = null
 
+// Badge/label for a finished match: the winning side's name, "tie" only for an
+// actual tied score, or "unknown" when there is no winner (failCause / null
+// scores). Reserve "tie" — never fall back to it for a null winner.
+function winnerLabel(m) {
+  if (m.winner === 'tie') return 'tie'
+  return m.winner || 'unknown'
+}
+
 async function loadMatchSides() {
   const sides = await api('/api/matches/sides').catch(() => [])
   const opts = sides.map((s) => `<option value="${esc(s.value)}">${esc(s.label)}</option>`).join('')
@@ -363,7 +371,7 @@ async function loadMatches() {
   const ul = $('#match-list')
   ul.innerHTML = rows.length
     ? rows.map((m) => `<li data-id="${esc(m.id)}"><span>${esc(m.a.label)} vs ${esc(m.b.label)}</span>
-        <span class="badge ${esc(m.status)}">${esc(m.status === 'done' ? (m.winner || 'tie') : m.status)}</span></li>`).join('')
+        <span class="badge ${esc(m.status)}">${esc(m.status === 'done' ? winnerLabel(m) : m.status)}</span></li>`).join('')
     : '<li class="msg">No matches this session.</li>'
   $$('#match-list [data-id]').forEach((li) => li.addEventListener('click', () => openMatch(li.dataset.id)))
   $$('#match-list li').forEach((li) => li.classList.toggle('sel', li.dataset.id === matchId))
@@ -418,11 +426,11 @@ function renderMatch(m) {
     const side = (s, score, win) => `<div class="side${win ? ' win' : ''}">
       <div class="who">${esc(s.label)}${win ? ' 🏆' : ''}</div><div class="pts">${esc(score ?? '?')}</div></div>`
     box.innerHTML = `<div class="scoreline">
-        ${side(m.a, m.scores?.a, m.winner === m.a.label)}
+        ${side(m.a, m.scores?.a, m.winnerSide === 0)}
         <span class="vs">vs</span>
-        ${side(m.b, m.scores?.b, m.winner === m.b.label)}
+        ${side(m.b, m.scores?.b, m.winnerSide === 1)}
       </div>
-      <p class="msg">Winner: ${esc(m.winner || 'unknown')}${m.failCause ? ` · failCause: ${esc(m.failCause)}` : ''}</p>
+      <p class="msg">Winner: ${esc(winnerLabel(m))}${m.failCause ? ` · failCause: ${esc(m.failCause)}` : ''}</p>
       ${m.summaries.length ? `<h4>referee summaries</h4><pre class="code">${esc(m.summaries.join('\n'))}</pre>` : ''}`
   }
   const done = m.status !== 'running'

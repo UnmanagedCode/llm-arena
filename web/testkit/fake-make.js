@@ -7,6 +7,8 @@
 //   FAKE_MAKE_LOG   append a JSON line per invocation (the recorded argv + vars)
 //   FAKE_MAKE_FAIL  exit non-zero without writing result.json (failure path)
 //   FAKE_MAKE_SCORES  "<a>,<b>" scores to report (default "7,3")
+//   FAKE_MAKE_HANG  <path> write this process's pid to <path> then hang (never
+//                   write result.json) — used to test discarding a running match.
 const fs = require('fs')
 const path = require('path')
 
@@ -34,6 +36,15 @@ if (process.env.FAKE_MAKE_FAIL) {
   process.exit(2)
 }
 
+// Hang forever (until killed): record our pid so the test can assert the child
+// was actually reaped, then keep the event loop alive. SIGTERM (the signal
+// discard() sends to the process group) terminates us by default.
+if (process.env.FAKE_MAKE_HANG) {
+  fs.writeFileSync(process.env.FAKE_MAKE_HANG, String(process.pid))
+  const tick = () => setTimeout(tick, 1000)
+  tick()
+} else {
+
 const [a, b] = (process.env.FAKE_MAKE_SCORES || '7,3').split(',').map((n) => Number(n))
 const aName = vars.ANAME || 'A'
 const bName = vars.BNAME || 'B'
@@ -48,3 +59,4 @@ fs.writeFileSync(path.join(vars.OUT, 'result.json'), JSON.stringify({
 }))
 fs.writeFileSync(path.join(vars.OUT, 'replay.json'), JSON.stringify({ agents: [{ index: 0 }, { index: 1 }] }))
 console.log('fake-make: wrote result.json + replay.json')
+}

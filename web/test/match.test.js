@@ -60,10 +60,52 @@ test('a run-vs-run match reports scores, winner and a replay', async () => {
   assert.equal(m.status, 'done')
   assert.deepEqual(m.scores, { a: 11, b: 4 })
   assert.equal(m.winner, 'alpha')
+  assert.equal(m.winnerSide, 0, 'side A (index 0) won by score, not by label')
   assert.equal(m.hasReplay, true)
   assert.deepEqual(m.summaries, ['turn 1: ok', 'game over']) // blanks dropped
   assert.ok(match.logOf(started.id).includes('wrote result.json'))
   assert.ok(fs.existsSync(match.replayPath(started.id)))
+})
+
+test('winner is resolved by side index, so same-label matches highlight one side; tie/null get null', async () => {
+  const root = tmp()
+  // Same-label match (baseline vs baseline): a clear winner still resolves to
+  // exactly one side index even though both labels are identical.
+  const runsDir = matchEnv(root, { FAKE_MAKE_SCORES: '9,2' })
+  const match = require('../lib/match')
+  const m = match.start({ a: 'baseline', b: 'baseline' })
+  await settled(match, m.id)
+  const done = match.get(m.id)
+  assert.equal(done.a.label, done.b.label, 'sanity: same-label match')
+  assert.equal(done.winnerSide, 0, 'side A wins by index, not by comparing labels')
+  assert.equal(done.winner, 'baseline')
+
+  // A tied score: no side wins (winnerSide null), winner is the literal "tie".
+  process.env.FAKE_MAKE_SCORES = '5,5' // read by fake-make at spawn
+  const tie = match.start({ a: 'baseline', b: 'boss', seed: '1' })
+  await settled(match, tie.id)
+  const t = match.get(tie.id)
+  assert.equal(t.winnerSide, null, 'a tie highlights neither side')
+  assert.equal(t.winner, 'tie')
+})
+
+test('discard() kills a still-running match child instead of orphaning it', async () => {
+  const root = tmp()
+  const pidFile = path.join(root, 'child.pid')
+  matchEnv(root, { FAKE_MAKE_HANG: pidFile })
+  const match = require('../lib/match')
+
+  const m = match.start({ a: 'baseline', b: 'boss' })
+  await waitFor(() => fs.existsSync(pidFile), { timeout: 5000 }) // fake make is up & hanging
+  const pid = Number(fs.readFileSync(pidFile, 'utf8').trim())
+  assert.equal(match.get(m.id).status, 'running')
+
+  // process still alive right now
+  assert.doesNotThrow(() => process.kill(pid, 0))
+
+  match.remove(m.id) // discard while running
+  await waitFor(() => { try { process.kill(pid, 0); return false } catch { return true } }, { timeout: 5000 })
+  assert.throws(() => match.get(m.id), /no match/)
 })
 
 test('sides resolve to the right make vars: boss is a command, bots are sources', async () => {

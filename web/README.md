@@ -37,7 +37,8 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   integer seed. Both bots are compiled into a scratch dir and played via
   `make -C mcp match`; the result shows both scores (winner highlighted), `failCause`, referee
   summaries, and the streamed build/game output, with **Watch replay ▶**, **Re-run** (same sides
-  + seed) and **Discard**. Matches are **not persisted** — reproducible from seed + sides, so
+  + seed — reproduces the same game only when a seed was given; without one a new random game is
+  played) and **Discard**. Matches are **not persisted** — reproducible from seed + sides, so
   they live only in the running server (last 20); they use no `test`/`submit` budget and never
   touch the shared `mcp/` tree.
 - **Replay** — serve any archived replay through the CodinGame viewer (iframed). The viewer is

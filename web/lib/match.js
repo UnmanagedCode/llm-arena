@@ -105,7 +105,8 @@ function pub(r) {
   return {
     id: r.id, a: r.a, b: r.b, seed: r.seed, status: r.status,
     startedAt: r.startedAt, finished: r.finished ?? null,
-    winner: r.winner ?? null, scores: r.scores ?? null,
+    winner: r.winner ?? null, winnerSide: r.winnerSide ?? null,
+    scores: r.scores ?? null,
     failCause: r.failCause ?? null, summaries: r.summaries ?? [],
     hasReplay: r.hasReplay ?? false, error: r.error ?? null,
   }
@@ -122,6 +123,16 @@ function discard(id) {
   const rec = matches.get(id)
   if (!rec) return
   matches.delete(id)
+  // A still-running match has a live make/dotnet/java child; kill its process
+  // group before removing the dir/record so the build+game don't keep consuming
+  // CPU up to MATCH_TIMEOUT with no UI trace. Mirrors runs.cancel / replay.stop.
+  // The 'discarded' status makes the pending finish() handler a no-op.
+  if (rec.child) {
+    try { process.kill(-rec.child.pid, 'SIGTERM') }
+    catch { try { rec.child.kill('SIGTERM') } catch { /* already gone */ } }
+    rec.child = null
+    rec.status = 'discarded'
+  }
   try { fs.rmSync(rec.dir, { recursive: true, force: true }) } catch { /* already gone */ }
 }
 
@@ -165,7 +176,11 @@ function start(opts = {}) {
   matches.set(id, rec)
   evict()
 
-  const child = spawn(P.MAKE, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  // detached: true makes the make/dotnet/java tree its own process group, so
+  // discard() of a still-running match can kill the whole group (runs.cancel /
+  // replay.stop do the same) instead of orphaning the build+game at MATCH_TIMEOUT.
+  const child = spawn(P.MAKE, args, { detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
+  rec.child = child
   const cap = (chunk) => {
     const t = chunk.toString()
     rec.log.push(t)
@@ -191,7 +206,18 @@ function finish(rec, code) {
 
   if (result) {
     const scores = result.scores || {}
-    rec.scores = { a: scores['0'] ?? null, b: scores['1'] ?? null }
+    const sa = scores['0'] ?? null
+    const sb = scores['1'] ?? null
+    rec.scores = { a: sa, b: sb }
+    // Which side won, by index (A=0, B=1) — independent of player labels, so a
+    // same-label match (baseline vs baseline) highlights exactly one side. null
+    // on a tie or when scores are absent (failCause); see winnerLabel in app.js.
+    let winnerSide = null
+    if (sa != null && sb != null) {
+      if (sa > sb) winnerSide = 0
+      else if (sb > sa) winnerSide = 1
+    }
+    rec.winnerSide = winnerSide
     rec.winner = result.winner ?? null
     rec.failCause = result.failCause ?? null
     rec.summaries = (result.summaries || []).filter((l) => l != null && String(l).trim() !== '').slice(-12)
@@ -200,6 +226,7 @@ function finish(rec, code) {
     rec.status = 'failed'
     rec.error = rec.error || `match failed (exit ${code}) — see the log`
   }
+  rec.child = null
   rec.hasReplay = fs.existsSync(path.join(rec.dir, 'replay.json'))
 
   for (const side of ['a', 'b']) {

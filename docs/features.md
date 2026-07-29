@@ -30,7 +30,8 @@ Start it with `make web` (default http://localhost:8930). Tabs:
   independently: any run with a `solution.cs` (archived or still running), the pristine
   `baseline`, or the built-in `boss`. Optional integer seed. Shows both scores with the winner
   highlighted, `failCause`, the last referee summaries, and the streamed build/game output;
-  **Watch replay ▶** opens the game in the viewer, **Re-run** replays the same two sides + seed,
+  **Watch replay ▶** opens the game in the viewer, **Re-run** replays the same two sides + seed
+  (reproduces the same game only when a seed was given; without one a new random game is played),
   **Discard** drops it.
 - **Replays** — launch any replay (archived or from a live run, or a match) in the CodinGame
   viewer (iframed). One at a time.
@@ -41,8 +42,9 @@ Start it with `make web` (default http://localhost:8930). Tabs:
 Cancel behavior: a cancelled run is **partial-archived** (whatever `solution.cs`, replays,
 and transcript exist at kill time; `meta.result` is null).
 
-Match results are **not persisted** — a match is fully reproducible from its seed plus the two
-chosen bots, so it lives only in the running server's memory (Re-run regenerates it). Matches
+Match results are **not persisted** — a match is reproducible from its seed plus the two
+chosen bots, so it lives only in the running server's memory (Re-run regenerates it, reproducing
+the same game when a seed was given; without a seed a new random game is played). Matches
 consume no `test`/`submit` budget and never touch the shared `mcp/` working tree.
 
 Out of scope by decision: usage/credits tracking.

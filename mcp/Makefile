@@ -163,7 +163,7 @@ MATCH_TIMEOUT ?= 300
 .PHONY: match
 match:
 	@test -n "$(OUT)" || { echo "usage: make match OUT=<dir> A=<a.cs>|ACMD=<cmd> B=<b.cs>|BCMD=<cmd> [ANAME=] [BNAME=] [SEED=] [MATCH_TIMEOUT=300]"; exit 2; }
-	@OUT="$(OUT)" \
+	@OUT="$(abspath $(OUT))" \
 	 A="$(A)" ACMD="$(ACMD)" ANAME="$(ANAME)" \
 	 B="$(B)" BCMD="$(BCMD)" BNAME="$(BNAME)" \
 	 SEED="$(SEED)" MATCH_TIMEOUT="$(MATCH_TIMEOUT)" \

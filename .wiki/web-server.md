@@ -131,12 +131,21 @@ on the shared NuGet lock.
 
 ## Matches are ephemeral by decision
 
-A match is fully reproducible from its seed plus the two chosen sides, so nothing is persisted —
+A match is reproducible from its seed plus the two chosen sides, so nothing is persisted —
 no `harness/matches/` store, nothing to gitignore. `web/lib/match.js` keeps the last 20 records
 in memory under a session-scoped `mkdtemp` root, prunes each match's build trees once the game
 ends (only `replay.json` has to survive, so `make -C mcp replay` can still serve it), and removes
 the root on process exit. The UI's regeneration path is **Re-run** (re-submits the same
 `a`/`b`/`seed`), which is why that button exists rather than a save affordance.
+
+**Reproducibility caveat (seed):** the engine does NOT echo back the seed it actually used.
+`SolutionRunner`'s result JSON (`failCause`/`metadata`/`scores`/`summaries`/`winner`) carries no
+seed, the WinterChallenge referee never writes the seed into `GameResult.metadata`, and the
+replay `game.json` has no seed field. So Re-run reproduces the *same game* only when the user
+gave a seed; with no seed the engine picks a fresh random game each run. The panel copy and
+`docs/features.md` say exactly this — don't restate it as "fully reproducible" unqualified.
+(Capturing the engine-chosen seed would need reflection into engine-private fields, which is why
+the fallback wording was taken instead.)
 
 `replay.js` grew a `startMatch(id)` beside `start(tag,file)`; both funnel into one private
 `launch(absPath, meta)`, so the single-server-at-a-time rule, the `make -C mcp replay` shell-out,
