@@ -35,7 +35,11 @@ function createApp() {
 
 if (require.main === module) {
   const port = pathsFn().PORT
-  createApp().listen(port, () => console.log(`llm-arena web on http://localhost:${port}`))
+  const server = createApp().listen(port, () => console.log(`llm-arena web on http://localhost:${port}`))
+  // Reap the detached replay/match children on shutdown so a restart (code-hub
+  // SIGTERM) doesn't orphan them holding the replay port. No-op under test (tests
+  // require createApp, never as main).
+  require('./lib/shutdown').install(server)
 }
 
 module.exports = { createApp }

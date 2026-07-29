@@ -8,6 +8,7 @@ const REPO = path.resolve(__dirname, '..', '..')
 module.exports = function paths() {
   const HARNESS_DIR = process.env.HARNESS_DIR || path.join(REPO, 'harness')
   const MCP_DIR = process.env.MCP_DIR || path.join(REPO, 'mcp')
+  const PORT = parseInt(process.env.PORT || '8930', 10)
   return {
     REPO,
     HARNESS_DIR,
@@ -20,9 +21,14 @@ module.exports = function paths() {
     MAKE: process.env.MAKE || 'make',
     CLAUDE: process.env.CLAUDE || '',
     OLLAMA_URL: process.env.OLLAMA_URL || 'http://localhost:11434',
-    REPLAY_PORT: parseInt(process.env.ARENA_REPLAY_PORT || '8931', 10),
+    // Derive the loopback replay port from the app PORT (+10000) when not set, so a
+    // main-checkout app and a worktree app (distinct PORT per code-hub instance) get
+    // distinct replay ports and can't collide on a shared default. The +10000 offset
+    // lands the replay port (18930 for the default PORT 8930) clear of any sibling's
+    // web PORT; the mapping is injective. Explicit ARENA_REPLAY_PORT still overrides.
+    REPLAY_PORT: parseInt(process.env.ARENA_REPLAY_PORT || String(PORT + 10000), 10),
     MODELS_FILE: process.env.CLAUDE_MODELS_FILE || path.join(__dirname, '..', 'data', 'claude-models.json'),
     OLLAMA_MODELS_FILE: process.env.OLLAMA_MODELS_FILE || path.join(__dirname, '..', 'data', 'ollama-models.json'),
-    PORT: parseInt(process.env.PORT || '8930', 10),
+    PORT,
   }
 }
