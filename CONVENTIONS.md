@@ -19,13 +19,12 @@
 - Run tests as the last implementation step and report pass/fail; don't ask the user to verify by hand.
 
 ## Documentation guidelines
-Layer docs; on any behavior change, update the most specific file — not just the README.
+Layer docs; on any behavior change, update the most specific file(s) — not just the README.
 - `docs/features.md` — user-facing features, UI, new tools.
 - `docs/protocol.md` — interface contracts: endpoints, message types, protocol flags, wire formats.
 - `docs/architecture.md` — internals: components, lifecycle, on-disk state, migrations, test patterns.
 - `README.md` — overview, quick start, key defaults, known limitations; add a one-line note here only when a change adds a new top-level subsystem.
 This overrides the workspace README-maintenance update rule here: README changes only for new top-level subsystems; new commands/flags/endpoints go to the matching `docs/*.md`.
-The workspace "Be precise and compact" rule applies to all doc files, not just the README.
 
 # Project wiki
 
@@ -39,10 +38,8 @@ This project keeps a `.wiki/` of durable codebase knowledge: gotchas, non-obviou
 
 # Visually verify UX changes
 
-Batch visual verification rather than running it after every individual change — don't rely on
-automated tests alone for UI, layout, or visual changes, but don't block each small edit on it
-either. Run it at UX milestones and before merging.
+Always test and visually verify UX changes before considering them done — don't rely on automated tests alone for UI, layout, or visual changes.
 
-- If this project already has a local visual-verification harness (wherever its dev/helper scripts live), use it to capture a screenshot and confirm the change renders correctly.
+- If this project already has a local visual-verification harness — check `harness/playwright/` first, else wherever its dev/helper scripts live — use it to capture a screenshot and confirm the change renders correctly.
 - If not, create one using the shared `code-playwright` utilities as a base — see its README, "Using from a sibling project" section, for how to import and wire it up.
 - Drive the actual golden path (and any obviously-affected edge cases) through the harness, not just a single static screenshot, when the change affects interaction or state.
