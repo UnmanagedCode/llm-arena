@@ -62,12 +62,130 @@ port as **argv[0]** (not a `PORT` env var); the Makefile's `PORT?=8888` is passe
 One replay server at a time (a new start stops the previous); it fails loudly if `mcp/bin` or the
 engine `target/` aren't built.
 
+The replay port is an explicit **`ARENA_REPLAY_PORT`** override, or — when unset — a
+**fresh ephemeral free port that `replay.js` allocates itself** (`lib/free-port.js`: bind `0`,
+read the chosen port, close; then pass that concrete port to `make replay PORT=<port>`).
+ReplayServer binds the port Node chose, so no readback from the (opaque, package-private)
+`Renderer` is needed — this is *not* the infeasible "have ReplayServer bind 0 and report its port"
+variant; Node pre-allocates and hands ReplayServer a concrete free port. A fresh port each start
+means instances can't collide on a shared default regardless of code-hub's web-port range (a fixed
+`PORT` offset would: code-hub assigns web PORTs across 30000–55000, so `PORT+10000` lands back
+inside that range). `ARENA_REPLAY_PORT` is validated where it's read (`paths.js`: plain decimal
+digits, 1–65535 — `Number()` alone would also accept `0x1F4`/`1e4`/`' 8930 '`); an unvalidated typo
+reached `net.connect` as `NaN` and surfaced as a bare `RangeError` 500 + stack, and `0` was honored
+and burned the full 8s probe. Because `server.js` resolves config before `listen()`, a bad value is
+**fatal at boot** (readable one-liner + exit 1), not a surprise at the first replay click.
+
+### What the pre-spawn `portBound` check is actually worth
+
+`start()` pre-checks the port before spawning and rejects with `replay port <P> already in use by
+another process` when something is already bound. Its value depends on how the port was chosen:
+
+- **explicit `ARENA_REPLAY_PORT`** — catches a genuine orphan (crashed prior session) or a sibling
+  instance configured with the same port, so we never false-succeed against a stranger's server
+  and serve *its* replay (the original bug).
+- **ephemeral (the default)** — an orphan or sibling **can never be on the freshly-allocated
+  port**, so the check cannot catch one. What's left is the ~300 ms TOCTOU window between the
+  free-port close and ReplayServer's bind, in which an unrelated process can take the port; that
+  is still worth catching (a wrong-replay race becomes a clean 502, and the caller's retry gets a
+  fresh port), but it is not orphan detection.
+
+**There is no legitimate exemption from this check — the replace path has to WAIT.** Three
+successive versions tried to *skip* it for "our own outgoing child's port", and every one of them
+served the wrong replay, because the premise is wrong: **our own corpse is still the wrong replay,
+and `probe` cannot tell its `200 /test.html` from the new child's.** A real replay server does not
+release the port the instant it is signalled (a JVM takes tens to hundreds of ms), so a start that
+skipped the check spawned a `make`→java that died of `EADDRINUSE` while probe's first attempt got a
+`200` from the *previous* server: `POST /api/replay` 200s for `b.json`, `status()` says `b.json`,
+the iframe loads `a.json`'s game — then the old server finishes exiting and the viewer 502s.
+Measured identically across a 50–800 ms linger range, i.e. not a narrow race.
+
+So `replay.js` **waits** instead: `awaitRelease(port)` polls until the child we killed has
+terminated *and* the port is actually free (a grandchild can outlive `make` by a beat), bounded at
+3s so a child that never dies cannot wedge the launch chain — on timeout it falls through to the
+normal check and the caller gets the loud "already in use" 502. Only the explicit-port replace path
+ever waits; an ephemeral port is a fresh one, so `dying.port` doesn't match. The historical
+mis-keyings, for the record:
+
+- `hadCurrent` — skipped on *every* replace, so with ephemeral ports every start after the first
+  ran with no deterministic defense at all;
+- `lastReleasedPort` (a port number, never cleared) — worse: after the first `stop()` of a session
+  the check was **permanently** off for that port, so a stranger that grabbed the explicit replay
+  port later was proxied to the user as their own replay;
+- `dying` used as a *skip* — the version above: correct about liveness, still wrong to proceed,
+  because the live corpse is exactly the thing that answers the probe.
+
+Pinned by three tests: a foreign holder on the first start of a session must reject; so must a
+start after an earlier start+stop on the same explicit port; and the replace path against a
+**lingering** outgoing server must not resolve until the port serves the NEW replay (asserted on
+the served body, not on `start()` resolving).
+
+**Trade-off ephemeral ports introduced:** a replay server orphaned by `SIGKILL` (which skips
+`shutdown.js`'s reap) sits on a port nothing ever looks at again — it is **neither detected nor
+reapable**. The old fixed port surfaced exactly that case loudly on the next start. Isolation was
+worth it, but this is the cost: recover by killing the stray `make`/`java` tree by hand.
+
+### Concurrent starts must be serialized
+
+`launch()` has `await`s **before** `spawn` (free-port allocation, the port check), so two
+overlapping `POST /api/replay` calls — a double-clicked **Watch replay**, two tabs, or clicking
+`a.json` then `b.json` (the UI has no in-flight guard) — could both reach `spawn`. The loser's
+detached make/java tree was then never recorded in `current`, so **nothing could ever kill it**:
+not `stop()`, not `shutdown.cleanup()`, not the next start — and on an ephemeral port nothing
+would ever notice it either (reproduced 3/3: one leaked listener per double-click, plus the first
+caller 200ing with the *other* call's `file`/`port`/`pid`). Worse than the fixed-port bug it
+replaced, where a leak at least tripped the next start's check.
+
+So launches are **serialized**: a launch first synchronously `stop()`s any live child (so an
+in-flight predecessor's probe fast-fails on its child's exit instead of making the newcomer wait
+out the 8s deadline), *then* takes a monotonic ticket, then waits for the previous launch to
+**settle** — rejections swallowed into the chain, so a failed launch can't wedge it. It re-checks
+its ticket before `spawn` (stale → never spawns) and again after the probe (stale, or `current`
+replaced → reap **its own** child, then reject `409 replay start superseded by a newer start or an
+explicit stop`). Returned metadata is built from the launch's own entry (`describe(entry)`), never
+read back out of module state, so a caller can't be handed another start's identity. Net effect of
+a double-click: one live server showing the second click's replay, first click gets a clear 409.
+
+Two subtleties that keep the post-probe guard honest:
+
+- **`stop()` bumps the ticket counter**, so an explicit `POST /api/replay/stop` cancels a pending
+  start and that start reports the 409 above. Without it, a user-initiated stop surfaced as
+  `502 replay child exited before serving on port <P> — make output: …`: a clean cancel reported
+  as a toolchain failure. Its reply is `{stopped, cancelled}` — `stopped` is about a *running
+  server*, `cancelled` about a start in flight, because stopping while a start is merely queued
+  cancelled it and still answered `stopped:false` ("nothing to do") while that start died.
+- **The ChildProcess `'error'` event is claimed by `probe`.** A `MAKE` that doesn't exist emits
+  `'error'` (not `'exit'`), and unhandled that event **kills the whole web server** on a single
+  `POST /api/replay` — verified through the HTTP surface. `probe`'s listener turns it into the
+  caller's `502 replay could not start: …` and clears `dying` if it pointed at that child (a child
+  that never launched may never emit `'exit'`, which would otherwise stall the next start on that
+  port for the full 3s wait). It can only fire in the tick after `spawn`, which is inside probe's
+  window, so one listener covers the child's whole life. `match.js` has the same handler.
+- **"our child is dead" means terminated, not signalled.** `child.killed` only records that we
+  delivered a signal; a child that outlives a SIGTERM (a JVM still starting up hasn't installed a
+  handler) and then comes up serving is still ours, so `probe` tests `exitCode`/`signalCode`
+  instead. That is exactly the case where the post-probe reap is the only thing holding a reference
+  to a detached, already-superseded child — the leak path this whole section exists to close.
+  (Both readings end up reaping the child today, since every kill path invalidates the ticket; the
+  precise predicate is what keeps the guard reachable rather than dead code.)
+
+The child is spawned **detached** (its own process group) so `stop()` can `kill(-pgid)` the whole
+make/java tree, and `lib/shutdown.js` (wired in `server.js` when run as main) reaps the replay +
+match children on `SIGTERM`/`SIGINT`/exit so a code-hub restart leaves no orphan. The child-aware
+`probe` (only a `200` on `/test.html` counts as serving; it fast-fails if the child exits before
+serving, and rejects if the port answers but our child has already terminated) is a **fast-fail
+backstop for toolchain/TOCTOU failures, not a complete guarantee** against the simultaneous-bind
+race — a child that loses the bind race reads as alive until its `exit` event fires. Detached stays —
+removing it would make `kill(-pgid)` signal the Node server's own group; the shutdown reap is the
+compensating mechanism. `match.js` uses the same detached+group-kill pattern (kill-on-discard) and
+is reaped by the same shutdown handler.
+
 The viewer is reached through a **reverse proxy** (`routes/replay-proxy.js`, mounted first in
-`server.js`), not the direct `http://localhost:8931/test.html` `url`. The direct `url` is kept in
-the `start()`/`status()` return for status display and the lib test contract, but the iframe uses
-the relative `path` (`/replay/view/test.html`) so it traverses the same origin that serves the
-app — which is what makes it work behind the code-hub LAN proxy that fronts only the app port
-(8930), never the loopback replay port (8931).
+`server.js`), not the direct `http://localhost:<REPLAY_PORT>/test.html` `url`. The direct `url`
+is kept in the `start()`/`status()` return for status display and the lib test contract, but the
+iframe uses the relative `path` (`/replay/view/test.html`) so it traverses the same origin that
+serves the app — which is what makes it work behind the code-hub LAN proxy that fronts only the
+app port (8930), never the loopback replay port.
 
 The CodinGame viewer assumes it is served at the **origin root**, so a single prefix mount is not
 enough: it issues both parent-relative refs (`app.js` → `../config.js`) and root-absolute refs

@@ -35,7 +35,45 @@ re-implementing them:
 - **history.js** reads `runs/<tag>/meta.json` directly (the contract from
   `harness/summarize.js`); a missing/empty runs dir yields `[]`.
 - **replay.js** shells `make -C mcp replay` (classpath stays single-sourced in the Makefile),
-  keeping exactly one child; health-checks `/test.html` before returning.
+  keeping exactly one child; health-checks `/test.html` (a 200, not just any response) before
+  returning. With no explicit `ARENA_REPLAY_PORT` it allocates an ephemeral free port itself
+  (`lib/free-port.js`) and passes that concrete port to `make replay PORT=<port>` — ReplayServer
+  binds the port Node chose, so no readback from the opaque Renderer is needed, and instances
+  never collide on a shared default (a fixed `PORT` offset would, given code-hub's wide web-port
+  range). **Launches are serialized** (an in-flight promise chain, advanced on rejection too):
+  there are `await`s before `spawn`, so two overlapping starts could otherwise both spawn and the
+  loser's detached tree — never recorded in `current` — became unkillable and, on an ephemeral
+  port, invisible. Each launch also takes a monotonic ticket (after its own up-front `stop()`, so
+  it is the newest), re-checks it before spawning and again after the probe, and on being
+  superseded reaps its own child and fails `409` instead of reporting success; the returned
+  metadata is built from the launch's own entry, so a caller can never be handed another start's
+  `file`/`port`/`pid`. `stop()` bumps that counter too, so an explicit stop cancels a pending start
+  and it reports the same 409 rather than a misleading `502 … child exited before serving`; its own
+  reply is `{stopped, cancelled}` (running server vs in-flight start). A child that never launches
+  emits `'error'`, not `'exit'` — fatal to the server if unhandled — so `probe` listens for it and
+  turns it into `502 replay could not start: …`.
+  Before spawning it rejects if the port is already bound by another process — with an explicit
+  port that catches a real orphan/sibling collision; with an ephemeral port the only thing it can
+  catch is the ~300 ms TOCTOU window between the free-port close and ReplayServer's bind (still
+  worth it: a wrong-replay race becomes a clean 502 and the retry gets a fresh port). Nothing is
+  exempt from that check: when the port is held by **our own outgoing child** (only possible with
+  an explicit `ARENA_REPLAY_PORT`, whose replace path reuses the port) the launch **waits** for it
+  to terminate and release — bounded at 3s, then falls through to the check — because a corpse that
+  is still serving is still the wrong replay and `probe` cannot tell its `200` apart from the new
+  child's. Skipping instead of waiting made `POST /api/replay` 200 for the new file while the iframe
+  loaded the previous replay. The child-aware probe is a
+  fast-fail backstop for toolchain/TOCTOU failures (it rejects if the child exits before serving,
+  or if the port answers but the child has already *terminated* — `child.killed` only means a
+  signal was delivered, and a child still serving through a pending SIGTERM is ours), not a
+  guarantee against a simultaneous-bind race. The child is spawned detached so `stop()` can
+  `kill(-pgid)` the whole make/java tree; the flip side (surviving a Node restart) is handled by
+  `shutdown.js`, which reaps it on SIGTERM/SIGINT/exit. **Trade-off of ephemeral ports:** a child
+  orphaned by `SIGKILL` (which skips that reap) sits on a port nothing ever looks at again — it
+  is neither detected nor reapable, where the old fixed port surfaced it loudly ("already in
+  use") on the next start. `ARENA_REPLAY_PORT` is validated at read time (`paths.js`: plain
+  decimal digits, 1–65535) so a typo is a clear config error, not a `RangeError` from
+  `net.connect`; since `server.js` resolves config before `listen()`, a bad value is fatal at boot
+  (one readable line, exit 1).
 - **match.js** shells `make -C mcp match` (same reason as replay), keeping an in-memory
   registry + log bus; see below.
 - **transcript rendering** is `harness/render-transcript.js` (`parseRecords`/`blocksToMarkdown`),
@@ -91,9 +129,21 @@ All web paths are overridable via env (see web/README.md) — the seam tests use
 - Stubs: `RUN_ONE_CMD` (records resume argv/env), `MAKE` (records reset/promote/build argv),
   a fake `mcp/Makefile` `replay` target (binds `$PORT`), a local ollama stub server.
 - Match tests stub `make` with `web/testkit/fake-make.js` through the same `MAKE` seam: it
-  records its argv/vars (`FAKE_MAKE_LOG`) and writes canned `result.json`/`replay.json`, so no
-  dotnet/java/engine is needed. `FAKE_MAKE_FAIL`/`FAKE_MAKE_SCORES` drive the failure and score
-  paths. The real toolchain path is one opt-in test, `RUN_REAL_MATCH=1` (needs `make setup`).
+  records its argv/vars + pid (`FAKE_MAKE_LOG`, one JSON line per invocation) and writes canned
+  `result.json`/`replay.json`, so no dotnet/java/engine is needed. `FAKE_MAKE_FAIL`/
+  `FAKE_MAKE_SCORES` drive the failure and score paths. The real toolchain path is one opt-in
+  test, `RUN_REAL_MATCH=1` (needs `make setup`).
+- Replay tests reuse that fake as a stand-in ReplayServer: `FAKE_MAKE_REPLAY=<status>` makes the
+  `replay` target bind `PORT` and answer with that status, then hang until killed — `200` for a
+  healthy server (the concurrency tests read `FAKE_MAKE_LOG` to check every spawned child's
+  pid/port for leaks), a non-200 to prove the probe accepts only `200`. Unset keeps `replay` a
+  no-op, which is the child-exits-before-serving case. `FAKE_MAKE_REPLAY_LATE=<ms>` delays the bind
+  so a test can act while the child is still coming up, and `FAKE_MAKE_REPLAY_STUBBORN=1` makes it
+  ignore a SIGTERM received before it has served (a JVM mid-startup) — together they force the
+  post-probe supersede path, where reaping its own child is the launch's job.
+  `FAKE_MAKE_REPLAY_LINGER=<ms>` keeps serving that long *after* SIGTERM (a JVM that doesn't release
+  its port at once), for the explicit-port replace path; the reply body carries the `REPLAY` file so
+  a test can assert **which** replay a port is serving, not merely that it answers `200`.
 - **Support files (fakes, helpers) live in `web/testkit/`, not `web/test/`** — `node --test`
   runs *every* `.js` under `test/` as a test file (`fake-claude.js` would hang on stdin).
 - Visual: `web/debug/snap.mjs` boots the server against seeded fixtures via code-playwright.

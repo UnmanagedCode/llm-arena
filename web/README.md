@@ -65,7 +65,8 @@ source of truth for isolation, archiving, and meta.
 | `lib/runs.js` | Start (spawn `harness/run-one.sh` detached) / cancel (process-group kill) / registry. |
 | `lib/stream.js` | Tail a transcript `.jsonl`, emit parsed blocks (reuses `harness/render-transcript.js`). |
 | `lib/history.js` | Read `runs/<tag>/meta.json` (the contract — never re-parsed), solution, replays, delete. |
-| `lib/replay.js` | Replay-server lifecycle via `make -C mcp replay` (one at a time); `routes/replay-proxy.js` reverse-proxies it through the app (loopback only, for LAN/code-hub). |
+| `lib/replay.js` | Replay-server lifecycle via `make -C mcp replay` (one at a time, launches serialized); `routes/replay-proxy.js` reverse-proxies it through the app (loopback only, for LAN/code-hub). |
+| `lib/free-port.js` | Allocate an ephemeral free loopback port (shared by `replay.js` and the test fixtures). |
 | `lib/match.js` | Head-to-head matches: resolve the two sides, run `make -C mcp match` in a temp dir, keep the result in memory (ephemeral). |
 | `lib/status.js` | Toolchain versions, build state (file existence), ollama tags. |
 | `lib/manage.js` | Resume / promote / reset / build (shell out to the Makefiles). |
@@ -90,7 +91,9 @@ test patterns). Durable gotchas: `../.wiki/web-server.md`.
 
 `PORT` (8930) · `RUNS_DIR` · `HARNESS_DIR` · `MCP_DIR` · `CHALLENGE_DIR` · `LOGS_DIR` ·
 `WORK_ROOT` · `RUN_ONE_CMD` · `MAKE` · `CLAUDE` · `OLLAMA_URL` (http://localhost:11434) ·
-`ARENA_REPLAY_PORT` (8931, loopback only — proxied to clients through the app) ·
+`ARENA_REPLAY_PORT` (loopback only — proxied to clients through the app; unset → replay.js
+allocates an ephemeral free port per start so instances never collide; when set it must be a
+decimal integer 1–65535 — anything else is **fatal at startup** with a one-line config error) ·
 `CLAUDE_MODELS_FILE` · `OLLAMA_MODELS_FILE`. Defaults resolve relative to the repo.
 
 ## Backends

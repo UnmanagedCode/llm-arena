@@ -4,7 +4,7 @@
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
-const net = require('net')
+const { freePort } = require('../lib/free-port') // same allocator replay.js uses
 
 const REPO = path.resolve(__dirname, '..', '..')
 const HARNESS_DIR = path.join(REPO, 'harness')
@@ -73,7 +73,7 @@ function runEnv(root, extra = {}) {
 
 function clearEnv() {
   for (const k of ['HARNESS_DIR', 'MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'CLAUDE', 'PROMPT', 'RUN_ONE_CMD', 'MAKE', 'OLLAMA_URL', 'ARENA_REPLAY_PORT', 'CLAUDE_MODELS_FILE', 'OLLAMA_MODELS_FILE', 'FAKE_BLOCK', 'FAKE_DUMP_ENV', 'RESUME_SID', 'OPENROUTER_API_KEY', 'OPENROUTER_BASE_URL', 'OPENROUTER_AUTO_COMPACT_WINDOW',
-    'FAKE_MAKE_LOG', 'FAKE_MAKE_FAIL', 'FAKE_MAKE_SCORES', 'FAKE_MAKE_HANG']) {
+    'FAKE_MAKE_LOG', 'FAKE_MAKE_FAIL', 'FAKE_MAKE_SCORES', 'FAKE_MAKE_HANG', 'FAKE_MAKE_REPLAY', 'FAKE_MAKE_REPLAY_LATE', 'FAKE_MAKE_REPLAY_STUBBORN', 'FAKE_MAKE_REPLAY_LINGER']) {
     delete process.env[k]
   }
 }
@@ -101,13 +101,5 @@ async function waitFor(pred, { timeout = 20000, interval = 50 } = {}) {
   }
 }
 
-function freePort() {
-  return new Promise((resolve, reject) => {
-    const srv = net.createServer()
-    srv.unref()
-    srv.on('error', reject)
-    srv.listen(0, '127.0.0.1', () => { const { port } = srv.address(); srv.close(() => resolve(port)) })
-  })
-}
-
+// freePort is re-exported (not reimplemented) so fixtures and lib share one allocator.
 module.exports = { tmp, fakeMcp, fakePrompt, runEnv, clearEnv, seedRun, waitFor, freePort, HARNESS_DIR, FAKE_CLAUDE, FAKE_MAKE, REPO }

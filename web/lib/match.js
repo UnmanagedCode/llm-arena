@@ -265,7 +265,9 @@ function remove(id) {
   return { id, deleted: true }
 }
 
-function reset() { // tests: clear in-memory state (and its temp dirs) between cases
+// Discard every match (killing running children, removing their temp dirs): tests use
+// it between cases, shutdown.js on the way down so a restart leaves no orphaned child.
+function reset() {
   for (const id of [...matches.keys()]) discard(id)
   seq = 0
 }

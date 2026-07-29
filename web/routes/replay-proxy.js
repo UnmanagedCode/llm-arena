@@ -1,6 +1,7 @@
-// Reverse-proxy the live replay server (loopback, ARENA_REPLAY_PORT) through the
-// main Express app so the iframed CodinGame viewer works when the app is served
-// over LAN/code-hub (which fronts only the app port, not 8931). Plain HTTP only.
+// Reverse-proxy the live replay server (loopback, ARENA_REPLAY_PORT — or an
+// ephemeral free port replay.js allocates when unset) through the main Express app
+// so the iframed CodinGame viewer works when the app is served over LAN/code-hub
+// (which fronts only the app port, not the loopback replay port). Plain HTTP only.
 //
 // The CodinGame viewer assumes it is served at the ORIGIN ROOT. Its entry page
 // (test.html) and the relative tree under it (app.js, lib/, player.js, game.json)

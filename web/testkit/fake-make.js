@@ -4,11 +4,27 @@
 // records its argv, and writes the two files mcp/runner/match.sh would produce.
 //
 // Env knobs:
-//   FAKE_MAKE_LOG   append a JSON line per invocation (the recorded argv + vars)
+//   FAKE_MAKE_LOG   append a JSON line per invocation ({pid, argv, vars})
 //   FAKE_MAKE_FAIL  exit non-zero without writing result.json (failure path)
 //   FAKE_MAKE_SCORES  "<a>,<b>" scores to report (default "7,3")
 //   FAKE_MAKE_HANG  <path> write this process's pid to <path> then hang (never
 //                   write result.json) — used to test discarding a running match.
+//   FAKE_MAKE_REPLAY  <status> stand in for ReplayServer on the `replay` target:
+//                   bind PORT on loopback, answer every path with this HTTP status,
+//                   and hang until killed. `200` is a healthy replay server; a
+//                   non-200 (404/503) is a port that answers but never serves.
+//                   Unset → `replay` stays a no-op (exit 0 without binding).
+//   FAKE_MAKE_REPLAY_LATE  <ms> with the above: bind only after <ms>, so a test can
+//                   act (a second start, a stop) while the child is still coming up.
+//   FAKE_MAKE_REPLAY_STUBBORN  ignore a SIGTERM that arrives before the first request
+//                   is served — a child still starting up (a JVM that hasn't installed
+//                   its handler yet) outliving the signal that superseded it, coming up
+//                   serving anyway. It exits on the NEXT SIGTERM, so it survives unless
+//                   whoever spawned it reaps it after the probe.
+//   FAKE_MAKE_REPLAY_LINGER  <ms> keep serving for <ms> after SIGTERM, then exit — a JVM
+//                   that does not release its port the instant it is signalled. The reply
+//                   body names the REPLAY file, so a test can tell WHICH replay a port is
+//                   serving (an outgoing server's 200 looks just like the new one's).
 const fs = require('fs')
 const path = require('path')
 
@@ -25,7 +41,24 @@ for (let i = 0; i < argv.length; i++) {
 }
 
 if (process.env.FAKE_MAKE_LOG) {
-  fs.appendFileSync(process.env.FAKE_MAKE_LOG, JSON.stringify({ argv, vars }) + '\n')
+  fs.appendFileSync(process.env.FAKE_MAKE_LOG, JSON.stringify({ pid: process.pid, argv, vars }) + '\n')
+}
+
+// The `replay` target: serve PORT when asked (so replay tests get a child that really
+// binds — including one that answers non-200 without ever serving), then hang until
+// killed. This process IS the child replay.js spawned, so its pid is the logged pid.
+if (targets.includes('replay') && process.env.FAKE_MAKE_REPLAY) {
+  const status = Number(process.env.FAKE_MAKE_REPLAY)
+  const late = Number(process.env.FAKE_MAKE_REPLAY_LATE || 0)
+  let served = false
+  const srv = require('http').createServer((q, s) => { served = true; s.statusCode = status; s.end(`replay ok ${vars.REPLAY}`) })
+  if (process.env.FAKE_MAKE_REPLAY_STUBBORN) process.on('SIGTERM', () => { if (served) process.exit(0) })
+  const linger = Number(process.env.FAKE_MAKE_REPLAY_LINGER || 0)
+  if (linger) process.on('SIGTERM', () => setTimeout(() => process.exit(0), linger))
+  const bind = () => srv.listen(Number(vars.PORT), '127.0.0.1')
+  if (late) setTimeout(bind, late)
+  else bind()
+  return
 }
 
 if (!targets.includes('match')) process.exit(0) // other targets (reset/replay/...) are no-ops here
