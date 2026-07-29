@@ -26,13 +26,23 @@ Start it with `make web` (default http://localhost:8930). Tabs:
 - **Run management** (from a run's detail) — **Resume** (continues the session in a fresh
   isolated copy), **Promote** (restore the archive into the shared `mcp/` working tree),
   **Delete** (with confirmation). Working-tree **Reset** lives on Build/Status.
-- **Replays** — launch any replay (archived or from a live run) in the CodinGame viewer
-  (iframed). One at a time.
+- **Match** — play two bots **head-to-head** in one real game. Each side is picked
+  independently: any run with a `solution.cs` (archived or still running), the pristine
+  `baseline`, or the built-in `boss`. Optional integer seed. Shows both scores with the winner
+  highlighted, `failCause`, the last referee summaries, and the streamed build/game output;
+  **Watch replay ▶** opens the game in the viewer, **Re-run** replays the same two sides + seed,
+  **Discard** drops it.
+- **Replays** — launch any replay (archived or from a live run, or a match) in the CodinGame
+  viewer (iframed). One at a time.
 - **Build / Status** — toolchain versions (dotnet/java/node), engine+solution build state,
   ollama reachability + tag count; buttons to rebuild targets and reset the working tree,
   with streamed output.
 
 Cancel behavior: a cancelled run is **partial-archived** (whatever `solution.cs`, replays,
 and transcript exist at kill time; `meta.result` is null).
+
+Match results are **not persisted** — a match is fully reproducible from its seed plus the two
+chosen bots, so it lives only in the running server's memory (Re-run regenerates it). Matches
+consume no `test`/`submit` budget and never touch the shared `mcp/` working tree.
 
 Out of scope by decision: usage/credits tracking.

@@ -1,0 +1,246 @@
+// Head-to-head matches: play two arbitrary bots against each other.
+//
+// The engine supports this natively — SolutionRunner.addAgent() takes two
+// arbitrary agent commands — so a match is a real game, not two games compared.
+// Like replay.js this never launches java/dotnet itself: it shells out to
+// `make -C mcp match`, keeping the classpath single-sourced in mcp/Makefile.
+//
+// Matches are deliberately EPHEMERAL: a match is fully reproducible from its
+// seed plus the two chosen sides, so nothing is persisted. Each match runs in a
+// temp dir kept only for this server session (the replay must stay on disk to be
+// servable); re-run regenerates it.
+const { spawn } = require('child_process')
+const { EventEmitter } = require('events')
+const fs = require('fs')
+const os = require('os')
+const path = require('path')
+const pathsFn = require('./paths')
+const { HttpError } = require('./errors')
+const history = require('./history')
+
+const MAX_MATCHES = 20 // in-memory ring; evicting a match removes its temp dir
+
+const matches = new Map() // id -> record
+const bus = new EventEmitter()
+bus.setMaxListeners(0)
+
+let root = null // lazily-created temp root for every match this session
+let seq = 0
+
+function matchRoot() {
+  if (!root) {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-match-'))
+    process.on('exit', () => { try { fs.rmSync(root, { recursive: true, force: true }) } catch { /* going away anyway */ } })
+  }
+  return root
+}
+
+function stamp() {
+  return new Date().toISOString().replace(/[:.]/g, '').replace('T', '-').slice(0, 15)
+}
+
+// --- sides -----------------------------------------------------------------
+// A side is a flat string so it drops straight into an <option value>:
+//   "boss"        the built-in opponent from mcp/opponents/opponents.json
+//   "baseline"    the pristine mcp/baseline/solution.cs
+//   "run:<tag>"   a run's bot (work copy while it runs, archive after)
+
+function bossCommand() {
+  const p = path.join(pathsFn().MCP_DIR, 'opponents', 'opponents.json')
+  let raw
+  try {
+    raw = JSON.parse(fs.readFileSync(p, 'utf8'))
+  } catch {
+    throw new HttpError(422, `cannot read the opponent registry at ${p}`)
+  }
+  // Same shape server.js reads: { opponents: {name: cmd} } (legacy: a flat map).
+  const registry = (raw.opponents && typeof raw.opponents === 'object') ? raw.opponents : raw
+  const cmd = registry && registry.boss
+  if (!cmd) throw new HttpError(422, 'no "boss" opponent is defined in opponents.json')
+  return cmd
+}
+
+function baselinePath() {
+  return path.join(pathsFn().MCP_DIR, 'baseline', 'solution.cs')
+}
+
+// Resolve a side string to { value, kind, label, cmd? , src? }. Throws 400 on a
+// malformed spec, 404 when the named run has no bot to play.
+function resolveSide(value) {
+  const v = String(value || '')
+  if (v === 'boss') return { value: v, kind: 'boss', label: 'boss', cmd: bossCommand() }
+  if (v === 'baseline') {
+    const src = baselinePath()
+    if (!fs.existsSync(src)) throw new HttpError(422, `no baseline bot at ${src}`)
+    return { value: v, kind: 'baseline', label: 'baseline', src }
+  }
+  if (v.startsWith('run:')) {
+    const tag = history.safeTag(v.slice(4))
+    const src = history.solutionPath(tag)
+    if (!fs.existsSync(src)) throw new HttpError(404, `run '${tag}' has no solution.cs to play`)
+    return { value: v, kind: 'run', label: tag, tag, src }
+  }
+  throw new HttpError(400, `invalid side '${v}' (expected "boss", "baseline" or "run:<tag>")`)
+}
+
+// Everything selectable right now: the built-ins plus every run that has a bot.
+function sides() {
+  const out = []
+  if (fs.existsSync(baselinePath())) out.push({ value: 'baseline', kind: 'baseline', label: 'baseline (pristine)' })
+  try {
+    bossCommand()
+    out.push({ value: 'boss', kind: 'boss', label: 'boss (built-in)' })
+  } catch { /* no registry / no boss — just omit it */ }
+  for (const r of history.list()) {
+    if (!fs.existsSync(history.solutionPath(r.tag))) continue
+    const suffix = r.status === 'running' ? ' · running' : r.model ? ` · ${r.model}` : ''
+    out.push({ value: `run:${r.tag}`, kind: 'run', label: `${r.tag}${suffix}` })
+  }
+  return out
+}
+
+// --- running a match -------------------------------------------------------
+
+function pub(r) {
+  return {
+    id: r.id, a: r.a, b: r.b, seed: r.seed, status: r.status,
+    startedAt: r.startedAt, finished: r.finished ?? null,
+    winner: r.winner ?? null, scores: r.scores ?? null,
+    failCause: r.failCause ?? null, summaries: r.summaries ?? [],
+    hasReplay: r.hasReplay ?? false, error: r.error ?? null,
+  }
+}
+
+function evict() {
+  while (matches.size > MAX_MATCHES) {
+    const [oldest] = matches.keys() // Map preserves insertion order
+    discard(oldest)
+  }
+}
+
+function discard(id) {
+  const rec = matches.get(id)
+  if (!rec) return
+  matches.delete(id)
+  try { fs.rmSync(rec.dir, { recursive: true, force: true }) } catch { /* already gone */ }
+}
+
+function start(opts = {}) {
+  const P = pathsFn()
+  const a = resolveSide(opts.a)
+  const b = resolveSide(opts.b)
+
+  let seed = null
+  if (opts.seed != null && String(opts.seed).trim() !== '') {
+    const n = Number(String(opts.seed).trim())
+    if (!Number.isInteger(n)) throw new HttpError(400, 'seed must be an integer')
+    seed = n
+  }
+
+  const id = `m-${stamp()}-${++seq}`
+  const dir = path.join(matchRoot(), id)
+  fs.mkdirSync(dir, { recursive: true })
+
+  // Materialise each compiled side's source next to the match so the Makefile
+  // reads a stable file (a run's archive could be deleted mid-match).
+  const args = ['-C', P.MCP_DIR, 'match', `OUT=${dir}`]
+  for (const [key, side] of [['A', a], ['B', b]]) {
+    if (side.cmd) {
+      args.push(`${key}CMD=${side.cmd}`)
+    } else {
+      const src = path.join(dir, `${key.toLowerCase()}.cs`)
+      fs.copyFileSync(side.src, src)
+      args.push(`${key}=${src}`)
+    }
+    args.push(`${key}NAME=${side.label}`)
+  }
+  if (seed != null) args.push(`SEED=${seed}`)
+
+  const rec = {
+    id, dir, status: 'running',
+    a: { value: a.value, kind: a.kind, label: a.label },
+    b: { value: b.value, kind: b.kind, label: b.label },
+    seed, startedAt: new Date().toISOString(), log: [],
+  }
+  matches.set(id, rec)
+  evict()
+
+  const child = spawn(P.MAKE, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  const cap = (chunk) => {
+    const t = chunk.toString()
+    rec.log.push(t)
+    if (rec.log.length > 300) rec.log.shift()
+    bus.emit(`log:${id}`, t)
+  }
+  child.stdout.on('data', cap)
+  child.stderr.on('data', cap)
+  child.on('exit', (code) => finish(rec, code))
+  child.on('error', (e) => { rec.error = e.message; finish(rec, -1) })
+  return pub(rec)
+}
+
+// Turn the engine's result.json into the record the UI reads, then drop the
+// build trees — only replay.json needs to outlive the match.
+function finish(rec, code) {
+  if (rec.status !== 'running') return
+  rec.finished = new Date().toISOString()
+  let result = null
+  try {
+    result = JSON.parse(fs.readFileSync(path.join(rec.dir, 'result.json'), 'utf8'))
+  } catch { /* the log carries why */ }
+
+  if (result) {
+    const scores = result.scores || {}
+    rec.scores = { a: scores['0'] ?? null, b: scores['1'] ?? null }
+    rec.winner = result.winner ?? null
+    rec.failCause = result.failCause ?? null
+    rec.summaries = (result.summaries || []).filter((l) => l != null && String(l).trim() !== '').slice(-12)
+    rec.status = 'done'
+  } else {
+    rec.status = 'failed'
+    rec.error = rec.error || `match failed (exit ${code}) — see the log`
+  }
+  rec.hasReplay = fs.existsSync(path.join(rec.dir, 'replay.json'))
+
+  for (const side of ['a', 'b']) {
+    try { fs.rmSync(path.join(rec.dir, side), { recursive: true, force: true }) } catch { /* fine */ }
+  }
+  bus.emit(`status:${rec.id}`, rec.status)
+}
+
+// --- reads -----------------------------------------------------------------
+
+function safeId(id) {
+  if (!/^[A-Za-z0-9._-]+$/.test(id || '')) throw new HttpError(400, `invalid match id '${id}'`)
+  return id
+}
+
+function getRecord(id) {
+  const rec = matches.get(safeId(id))
+  if (!rec) throw new HttpError(404, `no match '${id}' (matches are not persisted across restarts)`)
+  return rec
+}
+
+function get(id) { return pub(getRecord(id)) }
+function list() { return [...matches.values()].reverse().map(pub) }
+function logOf(id) { return getRecord(id).log.join('') }
+
+function replayPath(id) {
+  const rec = getRecord(id)
+  const p = path.join(rec.dir, 'replay.json')
+  if (!fs.existsSync(p)) throw new HttpError(404, `match '${id}' has no replay`)
+  return p
+}
+
+function remove(id) {
+  getRecord(id) // 404s if unknown
+  discard(id)
+  return { id, deleted: true }
+}
+
+function reset() { // tests: clear in-memory state (and its temp dirs) between cases
+  for (const id of [...matches.keys()]) discard(id)
+  seq = 0
+}
+
+module.exports = { sides, resolveSide, start, get, list, logOf, replayPath, remove, reset, bus }

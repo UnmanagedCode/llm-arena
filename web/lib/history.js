@@ -122,13 +122,18 @@ function replayPath(tag, file) {
   return p
 }
 
-function readSolution(tag) {
-  const rec = activeRec(tag)
-  const p = rec
+// Where a run's bot source lives: the isolated work copy while it runs, the
+// archive once it has exited. Existence is NOT checked (callers that only need
+// to know "does this run have a bot?" can fs.existsSync it without a full read).
+function solutionPath(tag) {
+  return activeRec(tag)
     ? path.join(workDir(tag), 'solution', 'solution.cs')
     : path.join(runDir(tag), 'solution.cs')
+}
+
+function readSolution(tag) {
   try {
-    return fs.readFileSync(p, 'utf8')
+    return fs.readFileSync(solutionPath(tag), 'utf8')
   } catch {
     throw new HttpError(404, `no solution.cs for run '${tag}'`)
   }
@@ -150,4 +155,4 @@ function remove(tag) {
   return { tag, deleted: true }
 }
 
-module.exports = { list, get, readMeta, listReplays, replayPath, readSolution, transcriptBlocks, remove, safeTag }
+module.exports = { list, get, readMeta, listReplays, replayPath, solutionPath, readSolution, transcriptBlocks, remove, safeTag }

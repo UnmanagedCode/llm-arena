@@ -109,6 +109,40 @@ without spawning, and `runs.reset()` clears the Map between tests
 (`web/test/active-replay.test.js`). `history.js` reaches the registry via a lazy
 `require('./runs')` (call-time) to break the `runs.js → history.js` top-level require cycle.
 
+## The engine plays two ARBITRARY agents — head-to-head is real, not simulated
+
+`MultiplayerGameRunner.addAgent(cmd, name)` is called twice with plain command strings
+(`mcp/runner/SolutionRunner.java:44`), so nothing in the engine forces one side to be the boss.
+That is purely `test`/`submit` policy in `mcp/server.js` (and the `self` pseudo-opponent at
+`server.js:363` already proves two `dotnet …dll` agents play each other). So the Match tab runs
+**one real game**, not "A vs boss + B vs boss, compared" — don't re-derive this the next time
+someone asks whether the engine can do it.
+
+Two traps when composing an agent command:
+- **The engine tokenises the command on whitespace.** Every path inside one must be space-free
+  (`match.sh` asserts this on `OUT`; `mcp/server.js:418` notes the same for the test path).
+- **cwd must be the challenge dir**, or relative agent commands like `python3 config/Boss.py`
+  don't resolve.
+
+Two bots compile into *separate* dirs (`OUT/{a,b}/`, each with a copy of
+`solution/solution.csproj`) because the csproj pins `AssemblyName=solution` — same dll name, so
+only distinct directories keep them apart. Build them sequentially: concurrent restores contend
+on the shared NuGet lock.
+
+## Matches are ephemeral by decision
+
+A match is fully reproducible from its seed plus the two chosen sides, so nothing is persisted —
+no `harness/matches/` store, nothing to gitignore. `web/lib/match.js` keeps the last 20 records
+in memory under a session-scoped `mkdtemp` root, prunes each match's build trees once the game
+ends (only `replay.json` has to survive, so `make -C mcp replay` can still serve it), and removes
+the root on process exit. The UI's regeneration path is **Re-run** (re-submits the same
+`a`/`b`/`seed`), which is why that button exists rather than a save affordance.
+
+`replay.js` grew a `startMatch(id)` beside `start(tag,file)`; both funnel into one private
+`launch(absPath, meta)`, so the single-server-at-a-time rule, the `make -C mcp replay` shell-out,
+and the `/replay/view/test.html` proxy path are unchanged — a match replay reaches the viewer by
+exactly the same route as an archived one.
+
 ## Transcript rendering is node, shared by archive + web
 
 `harness/render-transcript.js` (`parseRecords`/`blocksToMarkdown`, ported from `jsonl_to_md.py`)

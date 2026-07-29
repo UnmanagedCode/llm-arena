@@ -45,6 +45,27 @@ This runs [`runner/ReplayServer.java`](runner/ReplayServer.java), which serves t
 `Renderer` (deploying the viewer assets and serving `game.json`) — no re-simulation, so the
 replay is deterministic. It blocks until you Ctrl-C.
 
+### Head-to-head matches
+
+`make match` plays **two arbitrary bots against each other** in one real game — the engine takes
+two independent agent commands, so neither side has to be the working solution. It touches
+neither the shared working tree nor the call budgets, and is what the web UI's Match tab drives.
+
+```sh
+make match OUT=<dir> A=<a.cs> B=<b.cs> [ANAME=alpha BNAME=beta] [SEED=42] [MATCH_TIMEOUT=300]
+make match OUT=<dir> A=<a.cs> BCMD="python3 config/Boss.py" BNAME=boss   # vs a ready-made agent
+```
+
+- Each side is **either** `A=`/`B=` (a `solution.cs` compiled into `OUT/{a,b}/` using
+  `solution/solution.csproj`) **or** `ACMD=`/`BCMD=` (an agent command used as-is, resolved
+  relative to the challenge dir — the same strings `opponents/opponents.json` holds).
+- Writes `OUT/result.json` (the `SolutionRunner` JSON: scores, winner, `failCause`, summaries)
+  and `OUT/replay.json` (a `game.json` — serve it with `make replay REPLAY=<abs>`), plus the raw
+  `OUT/runner.{out,err}`.
+- Implemented by [`runner/match.sh`](runner/match.sh). It fails loudly if the engine or the Java
+  launcher isn't built, or if `dotnet` is missing; `OUT` must be whitespace-free, because the
+  engine tokenises agent commands on spaces.
+
 ### Run state: reset / save / restore
 
 A *run* is the bot plus its artifacts: `solution/solution.cs`, the captured `replays/`,

@@ -7,8 +7,9 @@ const http = require('http')
 const pathsFn = require('./paths')
 const { HttpError } = require('./errors')
 const history = require('./history')
+const match = require('./match')
 
-let current = null // { child, port, tag, file, url, path }
+let current = null // { child, port, tag, match, file, url, path }
 
 function stop() {
   if (!current) return { stopped: false }
@@ -20,7 +21,10 @@ function stop() {
 
 function status() {
   if (!current) return null
-  return { tag: current.tag, file: current.file, port: current.port, url: current.url, path: current.path, pid: current.child.pid }
+  return {
+    tag: current.tag, match: current.match, file: current.file,
+    port: current.port, url: current.url, path: current.path, pid: current.child.pid,
+  }
 }
 
 function probe(port, timeoutMs = 8000) {
@@ -44,8 +48,16 @@ function probe(port, timeoutMs = 8000) {
 
 // Start serving runs/<tag>/replays/<file> on the dedicated replay port.
 async function start(tag, file) {
+  return launch(history.replayPath(tag, file), { tag, file }) // resolver validates + existence
+}
+
+// Same, for a head-to-head match's replay (it lives in the match's temp dir).
+async function startMatch(id) {
+  return launch(match.replayPath(id), { match: id, file: 'replay.json' })
+}
+
+async function launch(replayAbs, meta) {
   const P = pathsFn()
-  const replayAbs = history.replayPath(tag, file) // validates + existence
   stop()
   const port = P.REPLAY_PORT
   const child = spawn(P.MAKE, ['-C', P.MCP_DIR, 'replay', `REPLAY=${replayAbs}`, `PORT=${port}`], {
@@ -53,7 +65,7 @@ async function start(tag, file) {
   })
   const url = `http://localhost:${port}/test.html`
   const path = '/replay/view/test.html'
-  current = { child, port, tag, file, url, path }
+  current = { child, port, tag: null, match: null, ...meta, url, path }
 
   let stderr = ''
   child.stderr.on('data', (b) => { stderr += b.toString() })
@@ -69,4 +81,4 @@ async function start(tag, file) {
   return status()
 }
 
-module.exports = { start, stop, status }
+module.exports = { start, startMatch, stop, status }

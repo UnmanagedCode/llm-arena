@@ -31,6 +31,15 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   game scores) as they happen; **Cancel** kills the run cleanly (partial archive).
 - **History** — every archived run from `harness/runs/*/meta.json`. Detail view: full meta,
   rendered transcript, `solution.cs`, replays, and **Resume / Promote / Delete**.
+- **Match** — play two bots **head-to-head** in one real game. Each side is picked independently:
+  any run with a `solution.cs` (archived, or still running — resolved from its work copy), the
+  pristine `baseline`, or the built-in `boss` from `mcp/opponents/opponents.json`. Optional
+  integer seed. Both bots are compiled into a scratch dir and played via
+  `make -C mcp match`; the result shows both scores (winner highlighted), `failCause`, referee
+  summaries, and the streamed build/game output, with **Watch replay ▶**, **Re-run** (same sides
+  + seed) and **Discard**. Matches are **not persisted** — reproducible from seed + sides, so
+  they live only in the running server (last 20); they use no `test`/`submit` budget and never
+  touch the shared `mcp/` tree.
 - **Replay** — serve any archived replay through the CodinGame viewer (iframed). The viewer is
   reverse-proxied through the app on a relative path (`/replay/view/test.html`) so it works when
   the app is served over LAN/code-hub (which fronts only the app port, not the loopback replay
@@ -56,6 +65,7 @@ source of truth for isolation, archiving, and meta.
 | `lib/stream.js` | Tail a transcript `.jsonl`, emit parsed blocks (reuses `harness/render-transcript.js`). |
 | `lib/history.js` | Read `runs/<tag>/meta.json` (the contract — never re-parsed), solution, replays, delete. |
 | `lib/replay.js` | Replay-server lifecycle via `make -C mcp replay` (one at a time); `routes/replay-proxy.js` reverse-proxies it through the app (loopback only, for LAN/code-hub). |
+| `lib/match.js` | Head-to-head matches: resolve the two sides, run `make -C mcp match` in a temp dir, keep the result in memory (ephemeral). |
 | `lib/status.js` | Toolchain versions, build state (file existence), ollama tags. |
 | `lib/manage.js` | Resume / promote / reset / build (shell out to the Makefiles). |
 | `lib/models.js` | Curated editable claude model list (`data/claude-models.json`). |
@@ -67,6 +77,9 @@ Key seams and contracts:
   server spawns it per run. Resume restores the archive into the run's **own isolated
   `.work/<tag>` copy**, never the shared `mcp/` tree.
 - **meta.json** is produced by `harness/summarize.js` → `write-meta.js`; the web reads it directly.
+- **Head-to-head** is `make -C mcp match` → `mcp/runner/match.sh` (same reason as replay: the Java
+  classpath and the dotnet build recipe stay single-sourced in `mcp/`). The engine plays two
+  arbitrary agents natively, so a match is one real game.
 - **Transcript rendering** is `harness/render-transcript.js` (shared by the archive step and this UI).
 
 See `../docs/protocol.md` (endpoints) and `../docs/architecture.md` (internals, on-disk state,
@@ -101,7 +114,10 @@ A run is launched by a backend-selected argv (the `BACKEND` seam in `harness/run
 ## Tests
 
 `npm test` (`node --test`). Deterministic, no network/spend: a fake claude binary
-(`testkit/fake-claude.js`) emits canned stream-json; each test builds its own temp fixtures.
-Visual check: `node debug/snap.mjs` (screenshots to `debug/screenshots/`).
+(`testkit/fake-claude.js`) emits canned stream-json and a fake `make` (`testkit/fake-make.js`,
+injected via `MAKE`) stands in for the match toolchain; each test builds its own temp fixtures.
+Opt-in real-toolchain checks: `RUN_REAL_MATCH=1` (plays a real baseline-vs-baseline game),
+`RUN_REAL_REPLAY=1`. Visual check: `node debug/snap.mjs` (screenshots to `debug/screenshots/`) —
+it drives the Match tab's golden path with the fake `make`.
 
 Known limitation: one replay server at a time; starting a new replay stops the previous.

@@ -17,6 +17,7 @@ function createApp() {
 
   app.use('/api/runs', require('./routes/runs'))
   app.use('/api/history', require('./routes/history'))
+  app.use('/api/matches', require('./routes/matches'))
   app.use('/api/replay', require('./routes/replay'))
   app.use('/api', require('./routes/system'))
 

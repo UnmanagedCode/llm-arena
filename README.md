@@ -22,7 +22,8 @@ llm-arena/
 ├── harness/                    # drives Claude Code headless against the arena tools;
 │                               #   transcripts in logs/, archived runs in runs/
 └── web/                        # browser control surface (Express, no build step):
-                                #   start/monitor/archive runs, replays, build status
+                                #   start/monitor/archive runs, head-to-head matches,
+                                #   replays, build status
 ```
 
 ## Quick start
@@ -35,7 +36,8 @@ make web              # browser control surface at http://localhost:8930
 ```
 
 `make web` is the complete day-to-day control surface (start/monitor/archive runs,
-replays, build status) — no shell/Makefile needed for normal use.
+head-to-head matches between two runs' bots, replays, build status) — no shell/Makefile
+needed for normal use.
 
 See [harness/README.md](harness/README.md) (running, archiving, transcripts),
 [mcp/README.md](mcp/README.md) (tools, budgets, replays, sandbox), and
