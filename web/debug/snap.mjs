@@ -55,8 +55,14 @@ async function main() {
     cwd: WEB, entry: 'server.js',
     // MAKE is stubbed so the Match tab's golden path (play → result → replay
     // button) runs without dotnet/java/a built engine; MCP_DIR stays real so the
-    // side picker reads the actual baseline + opponents.json.
-    env: { RUNS_DIR: runsDir, LOGS_DIR: logsDir, MAKE: path.join(WEB, 'testkit', 'fake-make.js') },
+    // side picker reads the actual baseline + opponents.json. FAKE_MAKE_REPLAY makes
+    // the stub's `replay` target bind its port and serve, so the replay golden path
+    // (start → reverse proxy → iframe) renders a live frame instead of a 502 — the
+    // frame shows the stub's body, not the real CodinGame viewer (that needs java).
+    env: {
+      RUNS_DIR: runsDir, LOGS_DIR: logsDir,
+      MAKE: path.join(WEB, 'testkit', 'fake-make.js'), FAKE_MAKE_REPLAY: '200',
+    },
   })
   console.log(`server: ${srv.url}`)
   const shots = []

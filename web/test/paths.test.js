@@ -26,3 +26,13 @@ test('REPLAY_PORT is null when ARENA_REPLAY_PORT is unset (replay.js allocates)'
   process.env.PORT = '45439'
   assert.equal(paths().REPLAY_PORT, null)
 })
+
+// A malformed override must fail as a config error at read time. Left unvalidated it
+// reached net.connect as NaN/out-of-range and threw a bare RangeError (500 + stack,
+// no status), and '0' was truthy enough to be honored — then burned the 8s probe.
+test('an invalid ARENA_REPLAY_PORT fails loudly as a config error', () => {
+  for (const bad of ['abc', '99999', '0', '-1', '8930.5', '65536']) {
+    process.env.ARENA_REPLAY_PORT = bad
+    assert.throws(() => paths(), (e) => e.status === 500 && /ARENA_REPLAY_PORT must be an integer 1-65535/.test(e.message), `rejected ${JSON.stringify(bad)}`)
+  }
+})

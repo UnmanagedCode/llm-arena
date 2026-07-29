@@ -4,11 +4,16 @@
 // records its argv, and writes the two files mcp/runner/match.sh would produce.
 //
 // Env knobs:
-//   FAKE_MAKE_LOG   append a JSON line per invocation (the recorded argv + vars)
+//   FAKE_MAKE_LOG   append a JSON line per invocation ({pid, argv, vars})
 //   FAKE_MAKE_FAIL  exit non-zero without writing result.json (failure path)
 //   FAKE_MAKE_SCORES  "<a>,<b>" scores to report (default "7,3")
 //   FAKE_MAKE_HANG  <path> write this process's pid to <path> then hang (never
 //                   write result.json) — used to test discarding a running match.
+//   FAKE_MAKE_REPLAY  <status> stand in for ReplayServer on the `replay` target:
+//                   bind PORT on loopback, answer every path with this HTTP status,
+//                   and hang until killed. `200` is a healthy replay server; a
+//                   non-200 (404/503) is a port that answers but never serves.
+//                   Unset → `replay` stays a no-op (exit 0 without binding).
 const fs = require('fs')
 const path = require('path')
 
@@ -25,7 +30,16 @@ for (let i = 0; i < argv.length; i++) {
 }
 
 if (process.env.FAKE_MAKE_LOG) {
-  fs.appendFileSync(process.env.FAKE_MAKE_LOG, JSON.stringify({ argv, vars }) + '\n')
+  fs.appendFileSync(process.env.FAKE_MAKE_LOG, JSON.stringify({ pid: process.pid, argv, vars }) + '\n')
+}
+
+// The `replay` target: serve PORT when asked (so replay tests get a child that really
+// binds — including one that answers non-200 without ever serving), then hang until
+// killed. This process IS the child replay.js spawned, so its pid is the logged pid.
+if (targets.includes('replay') && process.env.FAKE_MAKE_REPLAY) {
+  const status = Number(process.env.FAKE_MAKE_REPLAY)
+  require('http').createServer((q, s) => { s.statusCode = status; s.end('replay ok') }).listen(Number(vars.PORT), '127.0.0.1')
+  return
 }
 
 if (!targets.includes('match')) process.exit(0) // other targets (reset/replay/...) are no-ops here

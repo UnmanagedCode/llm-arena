@@ -74,7 +74,7 @@ they are reproducible from `seed` + the two sides.
 ### Replay / status / config / manage
 | Method + path | Body | Result |
 |---|---|---|
-| `POST /api/replay` | `{tag,file}` or `{match}` | `{tag,match,file,port,url,path,pid}` (stops any previous) |
+| `POST /api/replay` | `{tag,file}` or `{match}` | `{tag,match,file,port,url,path,pid}` (stops any previous). Always describes **this** call's server, never a concurrent call's. Starts are serialized: a start that another `POST /api/replay` supersedes while it is still coming up gets `409 replay start superseded by a newer replay start` (its child is reaped) — so a double-clicked replay button yields one live server, with the *second* click's replay. `502` when the port is already held by another process, or the child never served. |
 | `POST /api/replay/stop` | — | `{stopped}` |
 | `GET /api/replay/status` | — | `{tag,match,file,port,url,path,pid}` or `null` |
 | `GET /replay/view/*` · `GET /replay/*` | — | non-JSON; reverse-proxy to the live replay server (loopback `ARENA_REPLAY_PORT`, or an ephemeral free port replay.js allocates when unset), **mount prefix stripped** → replay root. The iframe entry (`/replay/view/test.html`) and the viewer's parent-relative imports (`../config.js`, `../core/*` from app.js) land here. `502` when no replay server running, or when another process already holds the replay port. |

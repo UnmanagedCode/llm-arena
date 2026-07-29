@@ -63,29 +63,70 @@ One replay server at a time (a new start stops the previous); it fails loudly if
 engine `target/` aren't built.
 
 The replay port is an explicit **`ARENA_REPLAY_PORT`** override, or — when unset — a
-**fresh ephemeral free port that `replay.js` allocates itself** (Node binds `0`, reads the chosen
-port, closes, then passes that concrete port to `make replay PORT=<port>`). ReplayServer binds the
-port Node chose, so no readback from the (opaque, package-private) `Renderer` is needed — this is
-*not* the infeasible "have ReplayServer bind 0 and report its port" variant; Node pre-allocates
-and hands ReplayServer a concrete free port. A fresh port each start means instances can't collide
-on a shared default regardless of code-hub's web-port range (a fixed `PORT` offset would: code-hub
-assigns web PORTs across 30000–55000, so `PORT+10000` lands back inside that range). The tiny
-TOCTOU between the free-port close and ReplayServer's bind is backstopped to a clean 502 by the
-pre-spawn `portBound` check + the child-aware probe; a caller retry gets a fresh port.
+**fresh ephemeral free port that `replay.js` allocates itself** (`lib/free-port.js`: bind `0`,
+read the chosen port, close; then pass that concrete port to `make replay PORT=<port>`).
+ReplayServer binds the port Node chose, so no readback from the (opaque, package-private)
+`Renderer` is needed — this is *not* the infeasible "have ReplayServer bind 0 and report its port"
+variant; Node pre-allocates and hands ReplayServer a concrete free port. A fresh port each start
+means instances can't collide on a shared default regardless of code-hub's web-port range (a fixed
+`PORT` offset would: code-hub assigns web PORTs across 30000–55000, so `PORT+10000` lands back
+inside that range). `ARENA_REPLAY_PORT` is validated where it's read (`paths.js`: integer
+1–65535); an unvalidated typo reached `net.connect` as `NaN` and surfaced as a bare `RangeError`
+500 + stack, and `0` was honored and burned the full 8s probe.
+
+### What the pre-spawn `portBound` check is actually worth
+
+`start()` pre-checks the port before spawning and rejects with `replay port <P> already in use by
+another process` when something is already bound. Its value depends on how the port was chosen:
+
+- **explicit `ARENA_REPLAY_PORT`** — catches a genuine orphan (crashed prior session) or a sibling
+  instance configured with the same port, so we never false-succeed against a stranger's server
+  and serve *its* replay (the original bug).
+- **ephemeral (the default)** — an orphan or sibling **can never be on the freshly-allocated
+  port**, so the check cannot catch one. What's left is the ~300 ms TOCTOU window between the
+  free-port close and ReplayServer's bind, in which an unrelated process can take the port; that
+  is still worth catching (a wrong-replay race becomes a clean 502, and the caller's retry gets a
+  fresh port), but it is not orphan detection.
+
+The check is skipped only for the port **we ourselves just released** (`lastReleasedPort`), which
+can only match with an explicit port — the outgoing child may still hold it as it dies, and that's
+not a foreign holder. It is *not* skipped on the ephemeral replace path: an earlier version keyed
+the skip on "we had a child" alone, which silently disabled the only deterministic check on every
+start after the first.
+
+**Trade-off ephemeral ports introduced:** a replay server orphaned by `SIGKILL` (which skips
+`shutdown.js`'s reap) sits on a port nothing ever looks at again — it is **neither detected nor
+reapable**. The old fixed port surfaced exactly that case loudly on the next start. Isolation was
+worth it, but this is the cost: recover by killing the stray `make`/`java` tree by hand.
+
+### Concurrent starts must be serialized
+
+`launch()` has `await`s **before** `spawn` (free-port allocation, the port check), so two
+overlapping `POST /api/replay` calls — a double-clicked **Watch replay**, two tabs, or clicking
+`a.json` then `b.json` (the UI has no in-flight guard) — could both reach `spawn`. The loser's
+detached make/java tree was then never recorded in `current`, so **nothing could ever kill it**:
+not `stop()`, not `shutdown.cleanup()`, not the next start — and on an ephemeral port nothing
+would ever notice it either (reproduced 3/3: one leaked listener per double-click, plus the first
+caller 200ing with the *other* call's `file`/`port`/`pid`). Worse than the fixed-port bug it
+replaced, where a leak at least tripped the next start's check.
+
+So launches are **serialized**: each takes a monotonic ticket, synchronously `stop()`s any live
+child (so an in-flight predecessor's probe fast-fails on its child's exit instead of making the
+newcomer wait out the 8s deadline), then waits for the previous launch to **settle** — rejections
+swallowed into the chain, so a failed launch can't wedge it. Each launch re-checks its ticket
+after every `await`: superseded before `spawn` → don't spawn; superseded after → reap **its own**
+child and reject `409 replay start superseded by a newer replay start`. Returned metadata is built
+from the launch's own entry (`describe(entry)`), never read back out of module state, so a caller
+can't be handed another start's identity. Net effect of a double-click: one live server showing
+the second click's replay, first click gets a clear 409.
 
 The child is spawned **detached** (its own process group) so `stop()` can `kill(-pgid)` the whole
-make/java tree. The flip side — a detached child surviving a Node restart and orphaning the
-replay port — is guarded two ways: `start()` **pre-checks the port before spawning** (`portBound`)
-and rejects with `replay port <P> already in use by another process` if something is already bound
-there (an orphan from a crashed prior session or a colliding sibling), so it never false-succeeds
-against a stranger's server and serves its replay; and `lib/shutdown.js` (wired in `server.js`
-when run as main) reaps the replay + match children on `SIGTERM`/`SIGINT`/exit, so a code-hub
-restart leaves no orphan. The **deterministic** defense is this pre-spawn port check + ephemeral
-ports. The child-aware `probe` (only a `200` on `/test.html` counts as serving; it fast-fails if
-the child exits before serving, and rejects if the port answers but our child is already dead) is
-a **fast-fail backstop for toolchain/TOCTOU failures, not a complete guarantee** against the
-simultaneous-bind race — a child that loses the bind race reads as alive until its `exit` event
-fires, a hole the pre-spawn check + ephemeral ports close rather than the probe. Detached stays —
+make/java tree, and `lib/shutdown.js` (wired in `server.js` when run as main) reaps the replay +
+match children on `SIGTERM`/`SIGINT`/exit so a code-hub restart leaves no orphan. The child-aware
+`probe` (only a `200` on `/test.html` counts as serving; it fast-fails if the child exits before
+serving, and rejects if the port answers but our child is already dead) is a **fast-fail backstop
+for toolchain/TOCTOU failures, not a complete guarantee** against the simultaneous-bind race — a
+child that loses the bind race reads as alive until its `exit` event fires. Detached stays —
 removing it would make `kill(-pgid)` signal the Node server's own group; the shutdown reap is the
 compensating mechanism. `match.js` uses the same detached+group-kill pattern (kill-on-discard) and
 is reaped by the same shutdown handler.
