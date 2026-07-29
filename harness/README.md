@@ -51,7 +51,9 @@ challenge engine, passed via `ARENA_CHALLENGE_DIR`). Per-run transcripts go to
 
 ## Saved runs (one central store)
 
-All completed runs live in **`runs/<tag>/`** — each containing `solution.cs`, `replays/`,
+All completed runs live in **`runs/<tag>/`** — each containing `solution.cs`, `replays/`
+(each `test`/`submit` result `.json` paired with a `.cs` snapshot of the solution that
+produced it, e.g. `replays/test-001.cs` next to `replays/test-001.json`),
 `.counters.json`, `.session-id`, `.backend`, the `transcript.jsonl` + `transcript.md`, `prompt.md`,
 and both a human `meta.txt` and a machine-readable `meta.json` summary. Both are rendered from one
 code path ([`summarize.js`](summarize.js) → [`write-meta.js`](write-meta.js)); the `meta.json`
