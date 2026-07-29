@@ -18,7 +18,7 @@ const REPO = path.resolve(__dirname, '..', '..')
 function replayPort() {
   const raw = process.env.ARENA_REPLAY_PORT
   if (!raw) return null
-  const n = /^\d+$/.test(raw) ? Number(raw) : NaN
+  const n = /^[1-9]\d*$/.test(raw) ? Number(raw) : NaN // no '0', no leading zeros
   if (!(n >= 1 && n <= 65535)) {
     throw new HttpError(500, `ARENA_REPLAY_PORT must be a decimal integer 1-65535 (got '${raw}')`)
   }

@@ -239,6 +239,87 @@ test('replay.start still rejects a foreign holder after an earlier start+stop (e
   assert.equal(replay.status(), null)
 })
 
+// Regression for the last form of "serves a stranger's replay", the one every version of
+// the port-check exemption shared: with an explicit ARENA_REPLAY_PORT the replace path
+// reuses the port the OUTGOING child is still holding, and a real replay server does not
+// release it the instant it is signalled. Skipping the check (rather than waiting) let
+// the new make/java die of EADDRINUSE while probe's first attempt got a 200 — from the
+// PREVIOUS server. start() 200'd for b.json, status() said b.json, and the viewer showed
+// a.json's game until the old server finished exiting and the iframe 502'd.
+test('the explicit-port replace path waits out the old server (serves the NEW replay)', async (t) => {
+  const root = tmp()
+  const runsDir = path.join(root, 'runs')
+  const log = path.join(root, 'make.log')
+  seedRun(runsDir, 'g', {}, { replays: { 'test-001.json': '{"agents":[{},{}]}', 'submit-001.json': '{"agents":[{}]}' } })
+  const port = await freePort()
+  Object.assign(process.env, {
+    RUNS_DIR: runsDir,
+    MCP_DIR: fakeMcp(root),
+    ARENA_REPLAY_PORT: String(port), // same port for both starts — the whole point
+    MAKE: FAKE_MAKE,
+    FAKE_MAKE_REPLAY: '200',
+    FAKE_MAKE_REPLAY_LINGER: '400', // keeps serving 400ms after SIGTERM, like a JVM
+    FAKE_MAKE_LOG: log,
+  })
+  const replay = require('../lib/replay')
+  t.after(() => { for (const c of spawnedChildren(log)) { try { process.kill(-c.pid, 'SIGKILL') } catch { /* gone */ } } })
+
+  const s1 = await replay.start('g', 'test-001.json')
+  assert.match(await fetchText(s1.url), /test-001\.json/) // A is serving its own replay
+
+  const s2 = await replay.start('g', 'submit-001.json') // replace, same port
+  assert.equal(s2.file, 'submit-001.json')
+  // The claim: once start() resolves, the port serves THIS replay. Reporting success
+  // while the outgoing server still answers is the defect.
+  assert.match(await fetchText(s2.url), /submit-001\.json/)
+  assert.equal(replay.status().pid, s2.pid)
+  const children = spawnedChildren(log)
+  assert.equal(children.length, 2)
+  await waitFor(() => children.filter((c) => alive(c.pid)).length === 1, { timeout: 5000 })
+  assert.deepEqual(children.filter((c) => alive(c.pid)).map((c) => c.pid), [s2.pid])
+})
+
+// The same replace path with a stub that dies instantly on SIGTERM must stay fast and
+// green — the wait is bounded by the old child's exit, not a fixed sleep.
+test('the explicit-port replace path is not slowed when the old server dies at once', async () => {
+  const root = tmp()
+  const runsDir = path.join(root, 'runs')
+  seedRun(runsDir, 'g', {}, { replays: { 'test-001.json': '{"agents":[{},{}]}', 'submit-001.json': '{"agents":[{}]}' } })
+  const port = await freePort()
+  Object.assign(process.env, {
+    RUNS_DIR: runsDir,
+    MCP_DIR: fakeMcp(root), // real make + a stub that exits on SIGTERM immediately
+    ARENA_REPLAY_PORT: String(port),
+    MAKE: 'make',
+  })
+  const replay = require('../lib/replay')
+  await replay.start('g', 'test-001.json')
+  const started = Date.now()
+  const s2 = await replay.start('g', 'submit-001.json')
+  assert.equal(s2.file, 'submit-001.json')
+  assert.ok(Date.now() - started < 2000, `replace took ${Date.now() - started}ms — the wait must end with the old child`)
+  replay.stop()
+})
+
+// A child that never launches (MAKE missing / not executable) emits 'error', not 'exit'.
+// Unhandled, that event takes the whole web server down — one POST /api/replay and the
+// process is gone. It must surface as the caller's 502 instead.
+test('replay.start 502s when make cannot be spawned (and does not kill the server)', async () => {
+  const root = tmp()
+  const runsDir = path.join(root, 'runs')
+  seedRun(runsDir, 'g', {}, { replays: { 'test-001.json': '{"agents":[{},{}]}' } })
+  Object.assign(process.env, {
+    RUNS_DIR: runsDir,
+    MCP_DIR: fakeMcp(root),
+    MAKE: path.join(root, 'no-such-make'), // never existed
+  })
+  const replay = require('../lib/replay')
+  await assert.rejects(() => replay.start('g', 'test-001.json'), /could not start|ENOENT/)
+  assert.equal(replay.status(), null)
+  // Still usable afterwards: the failed launch left no state behind.
+  assert.deepEqual(replay.stop(), { stopped: false, cancelled: false })
+})
+
 // Regression for the concurrent-start orphan: two overlapping POST /api/replay calls
 // (a double-clicked replay button, two tabs, or clicking a.json then b.json) used to
 // BOTH reach spawn — the awaits before spawn let them interleave — and the loser's
@@ -358,7 +439,7 @@ test('stop() during an in-flight start cancels it and leaves nothing running', a
 
   const started = settle(replay.start('g', 'test-001.json'))
   await delay(150) // spawned, still probing
-  assert.equal(replay.stop().stopped, true)
+  assert.deepEqual(replay.stop(), { stopped: true, cancelled: true, tag: 'g', file: 'test-001.json' })
 
   const out = await started
   assert.equal(out.ok, false, 'a stopped start must not resolve as success')
@@ -368,6 +449,16 @@ test('stop() during an in-flight start cancels it and leaves nothing running', a
   assert.equal(children.length, 1)
   await waitFor(() => children.every((c) => !alive(c.pid)), { timeout: 5000 })
   await waitFor(async () => !(await isBound(children[0].port)), { timeout: 5000 })
+
+  // And stopping while a start is only QUEUED (nothing spawned yet) cancels it too:
+  // `stopped` reports whether a SERVER was running, `cancelled` the pending start —
+  // reporting `stopped:false` alone read as "nothing to do" while a start died.
+  const queued = settle(replay.start('g', 'test-001.json'))
+  assert.deepEqual(replay.stop(), { stopped: false, cancelled: true })
+  const q = await queued
+  assert.equal(q.ok, false)
+  assert.match(q.err.message, /explicit stop/)
+  assert.equal(spawnedChildren(log).length, 1, 'the cancelled start never spawned')
 })
 
 // The probe accepts only a 200 on /test.html: a port that answers with anything else

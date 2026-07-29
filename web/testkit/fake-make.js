@@ -21,6 +21,10 @@
 //                   its handler yet) outliving the signal that superseded it, coming up
 //                   serving anyway. It exits on the NEXT SIGTERM, so it survives unless
 //                   whoever spawned it reaps it after the probe.
+//   FAKE_MAKE_REPLAY_LINGER  <ms> keep serving for <ms> after SIGTERM, then exit — a JVM
+//                   that does not release its port the instant it is signalled. The reply
+//                   body names the REPLAY file, so a test can tell WHICH replay a port is
+//                   serving (an outgoing server's 200 looks just like the new one's).
 const fs = require('fs')
 const path = require('path')
 
@@ -47,8 +51,10 @@ if (targets.includes('replay') && process.env.FAKE_MAKE_REPLAY) {
   const status = Number(process.env.FAKE_MAKE_REPLAY)
   const late = Number(process.env.FAKE_MAKE_REPLAY_LATE || 0)
   let served = false
-  const srv = require('http').createServer((q, s) => { served = true; s.statusCode = status; s.end('replay ok') })
+  const srv = require('http').createServer((q, s) => { served = true; s.statusCode = status; s.end(`replay ok ${vars.REPLAY}`) })
   if (process.env.FAKE_MAKE_REPLAY_STUBBORN) process.on('SIGTERM', () => { if (served) process.exit(0) })
+  const linger = Number(process.env.FAKE_MAKE_REPLAY_LINGER || 0)
+  if (linger) process.on('SIGTERM', () => setTimeout(() => process.exit(0), linger))
   const bind = () => srv.listen(Number(vars.PORT), '127.0.0.1')
   if (late) setTimeout(bind, late)
   else bind()

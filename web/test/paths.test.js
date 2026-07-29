@@ -33,7 +33,7 @@ test('REPLAY_PORT is null when ARENA_REPLAY_PORT is unset (replay.js allocates)'
 // truthy enough to be honored — then burned the 8s probe. The contract is plain decimal
 // digits: '0x1F4'/'1e4'/' 8930 ' are values Number() would silently reinterpret.
 test('an invalid ARENA_REPLAY_PORT fails loudly as a config error', () => {
-  for (const bad of ['abc', '99999', '0', '-1', '8930.5', '65536', '0x1F4', '1e4', ' 8930 ', '8930abc']) {
+  for (const bad of ['abc', '99999', '0', '-1', '8930.5', '65536', '0x1F4', '1e4', ' 8930 ', '8930abc', '08930']) {
     process.env.ARENA_REPLAY_PORT = bad
     assert.throws(() => paths(), (e) => e.status === 500 && /ARENA_REPLAY_PORT must be a decimal integer 1-65535/.test(e.message), `rejected ${JSON.stringify(bad)}`)
   }

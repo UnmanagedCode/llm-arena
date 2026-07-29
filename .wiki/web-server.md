@@ -90,22 +90,35 @@ another process` when something is already bound. Its value depends on how the p
   is still worth catching (a wrong-replay race becomes a clean 502, and the caller's retry gets a
   fresh port), but it is not orphan detection.
 
-**The skip must be transient — this is where two commits went wrong in opposite directions.** The
-only legitimate exemption is the child we *just* killed still holding the port as it exits (only
-possible with an explicit port; a fresh ephemeral port is practically never the one just released,
-~1/28k on a default `ip_local_port_range`). So the exemption is a **reference to that dying child**
-(`dying = { child, port }`), cleared by its own `exit` event — liveness, not history:
+**There is no legitimate exemption from this check — the replace path has to WAIT.** Three
+successive versions tried to *skip* it for "our own outgoing child's port", and every one of them
+served the wrong replay, because the premise is wrong: **our own corpse is still the wrong replay,
+and `probe` cannot tell its `200 /test.html` from the new child's.** A real replay server does not
+release the port the instant it is signalled (a JVM takes tens to hundreds of ms), so a start that
+skipped the check spawned a `make`→java that died of `EADDRINUSE` while probe's first attempt got a
+`200` from the *previous* server: `POST /api/replay` 200s for `b.json`, `status()` says `b.json`,
+the iframe loads `a.json`'s game — then the old server finishes exiting and the viewer 502s.
+Measured identically across a 50–800 ms linger range, i.e. not a narrow race.
 
-- keying it on "we had a child" (`hadCurrent`) skipped the check on *every* replace, which with
-  ephemeral ports meant every start after the first ran with no deterministic defense at all;
-- keying it on "a port we once released" (`lastReleasedPort`, never cleared) was worse — after the
-  first `stop()` of a session the check was **permanently** off for that port, so a stranger that
-  grabbed the explicit replay port later got proxied to the user as their own replay: `start()`
-  200s, `status()` reports our file, the iframe shows someone else's game. Defect #1, reintroduced
-  by the commit that "fixed" the previous version.
+So `replay.js` **waits** instead: `awaitRelease(port)` polls until the child we killed has
+terminated *and* the port is actually free (a grandchild can outlive `make` by a beat), bounded at
+3s so a child that never dies cannot wedge the launch chain — on timeout it falls through to the
+normal check and the caller gets the loud "already in use" 502. Only the explicit-port replace path
+ever waits; an ephemeral port is a fresh one, so `dying.port` doesn't match. The historical
+mis-keyings, for the record:
 
-Pinned by two tests: the first start of a session with a foreign holder must reject, and so must a
-start *after* an earlier start+stop on the same explicit port.
+- `hadCurrent` — skipped on *every* replace, so with ephemeral ports every start after the first
+  ran with no deterministic defense at all;
+- `lastReleasedPort` (a port number, never cleared) — worse: after the first `stop()` of a session
+  the check was **permanently** off for that port, so a stranger that grabbed the explicit replay
+  port later was proxied to the user as their own replay;
+- `dying` used as a *skip* — the version above: correct about liveness, still wrong to proceed,
+  because the live corpse is exactly the thing that answers the probe.
+
+Pinned by three tests: a foreign holder on the first start of a session must reject; so must a
+start after an earlier start+stop on the same explicit port; and the replace path against a
+**lingering** outgoing server must not resolve until the port serves the NEW replay (asserted on
+the served body, not on `start()` resolving).
 
 **Trade-off ephemeral ports introduced:** a replay server orphaned by `SIGKILL` (which skips
 `shutdown.js`'s reap) sits on a port nothing ever looks at again — it is **neither detected nor
@@ -138,7 +151,16 @@ Two subtleties that keep the post-probe guard honest:
 - **`stop()` bumps the ticket counter**, so an explicit `POST /api/replay/stop` cancels a pending
   start and that start reports the 409 above. Without it, a user-initiated stop surfaced as
   `502 replay child exited before serving on port <P> — make output: …`: a clean cancel reported
-  as a toolchain failure.
+  as a toolchain failure. Its reply is `{stopped, cancelled}` — `stopped` is about a *running
+  server*, `cancelled` about a start in flight, because stopping while a start is merely queued
+  cancelled it and still answered `stopped:false` ("nothing to do") while that start died.
+- **The ChildProcess `'error'` event is claimed by `probe`.** A `MAKE` that doesn't exist emits
+  `'error'` (not `'exit'`), and unhandled that event **kills the whole web server** on a single
+  `POST /api/replay` — verified through the HTTP surface. `probe`'s listener turns it into the
+  caller's `502 replay could not start: …` and clears `dying` if it pointed at that child (a child
+  that never launched may never emit `'exit'`, which would otherwise stall the next start on that
+  port for the full 3s wait). It can only fire in the tick after `spawn`, which is inside probe's
+  window, so one listener covers the child's whole life. `match.js` has the same handler.
 - **"our child is dead" means terminated, not signalled.** `child.killed` only records that we
   delivered a signal; a child that outlives a SIGTERM (a JVM still starting up hasn't installed a
   handler) and then comes up serving is still ours, so `probe` tests `exitCode`/`signalCode`

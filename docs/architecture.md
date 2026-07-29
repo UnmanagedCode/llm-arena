@@ -48,15 +48,20 @@ re-implementing them:
   superseded reaps its own child and fails `409` instead of reporting success; the returned
   metadata is built from the launch's own entry, so a caller can never be handed another start's
   `file`/`port`/`pid`. `stop()` bumps that counter too, so an explicit stop cancels a pending start
-  and it reports the same 409 rather than a misleading `502 … child exited before serving`.
+  and it reports the same 409 rather than a misleading `502 … child exited before serving`; its own
+  reply is `{stopped, cancelled}` (running server vs in-flight start). A child that never launches
+  emits `'error'`, not `'exit'` — fatal to the server if unhandled — so `probe` listens for it and
+  turns it into `502 replay could not start: …`.
   Before spawning it rejects if the port is already bound by another process — with an explicit
   port that catches a real orphan/sibling collision; with an ephemeral port the only thing it can
   catch is the ~300 ms TOCTOU window between the free-port close and ReplayServer's bind (still
-  worth it: a wrong-replay race becomes a clean 502 and the retry gets a fresh port). That check is
-  exempt only while **the child we just killed is still exiting** and held this very port — a
-  reference to that child, cleared by its `exit` event, not a remembered port number: a sticky
-  "port we once released" exemption silently disabled the check for the rest of the session and let
-  a stranger on an explicit replay port be proxied as our own replay. The child-aware probe is a
+  worth it: a wrong-replay race becomes a clean 502 and the retry gets a fresh port). Nothing is
+  exempt from that check: when the port is held by **our own outgoing child** (only possible with
+  an explicit `ARENA_REPLAY_PORT`, whose replace path reuses the port) the launch **waits** for it
+  to terminate and release — bounded at 3s, then falls through to the check — because a corpse that
+  is still serving is still the wrong replay and `probe` cannot tell its `200` apart from the new
+  child's. Skipping instead of waiting made `POST /api/replay` 200 for the new file while the iframe
+  loaded the previous replay. The child-aware probe is a
   fast-fail backstop for toolchain/TOCTOU failures (it rejects if the child exits before serving,
   or if the port answers but the child has already *terminated* — `child.killed` only means a
   signal was delivered, and a child still serving through a pending SIGTERM is ours), not a
@@ -136,6 +141,9 @@ All web paths are overridable via env (see web/README.md) — the seam tests use
   so a test can act while the child is still coming up, and `FAKE_MAKE_REPLAY_STUBBORN=1` makes it
   ignore a SIGTERM received before it has served (a JVM mid-startup) — together they force the
   post-probe supersede path, where reaping its own child is the launch's job.
+  `FAKE_MAKE_REPLAY_LINGER=<ms>` keeps serving that long *after* SIGTERM (a JVM that doesn't release
+  its port at once), for the explicit-port replace path; the reply body carries the `REPLAY` file so
+  a test can assert **which** replay a port is serving, not merely that it answers `200`.
 - **Support files (fakes, helpers) live in `web/testkit/`, not `web/test/`** — `node --test`
   runs *every* `.js` under `test/` as a test file (`fake-claude.js` would hang on stdin).
 - Visual: `web/debug/snap.mjs` boots the server against seeded fixtures via code-playwright.
