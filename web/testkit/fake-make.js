@@ -14,6 +14,13 @@
 //                   and hang until killed. `200` is a healthy replay server; a
 //                   non-200 (404/503) is a port that answers but never serves.
 //                   Unset → `replay` stays a no-op (exit 0 without binding).
+//   FAKE_MAKE_REPLAY_LATE  <ms> with the above: bind only after <ms>, so a test can
+//                   act (a second start, a stop) while the child is still coming up.
+//   FAKE_MAKE_REPLAY_STUBBORN  ignore a SIGTERM that arrives before the first request
+//                   is served — a child still starting up (a JVM that hasn't installed
+//                   its handler yet) outliving the signal that superseded it, coming up
+//                   serving anyway. It exits on the NEXT SIGTERM, so it survives unless
+//                   whoever spawned it reaps it after the probe.
 const fs = require('fs')
 const path = require('path')
 
@@ -38,7 +45,13 @@ if (process.env.FAKE_MAKE_LOG) {
 // killed. This process IS the child replay.js spawned, so its pid is the logged pid.
 if (targets.includes('replay') && process.env.FAKE_MAKE_REPLAY) {
   const status = Number(process.env.FAKE_MAKE_REPLAY)
-  require('http').createServer((q, s) => { s.statusCode = status; s.end('replay ok') }).listen(Number(vars.PORT), '127.0.0.1')
+  const late = Number(process.env.FAKE_MAKE_REPLAY_LATE || 0)
+  let served = false
+  const srv = require('http').createServer((q, s) => { served = true; s.statusCode = status; s.end('replay ok') })
+  if (process.env.FAKE_MAKE_REPLAY_STUBBORN) process.on('SIGTERM', () => { if (served) process.exit(0) })
+  const bind = () => srv.listen(Number(vars.PORT), '127.0.0.1')
+  if (late) setTimeout(bind, late)
+  else bind()
   return
 }
 

@@ -13,12 +13,14 @@ const REPO = path.resolve(__dirname, '..', '..')
 // fixed offset could land another instance's replay port on a sibling's web PORT.
 // A malformed override fails loudly HERE rather than reaching net.connect (which
 // throws a bare RangeError → 500 + stack) or being honored as 0 (→ an 8s probe wait).
+// Plain decimal digits only: Number() would also accept '0x1F4', '1e4' and ' 8930 ',
+// which the advertised contract does not, and silently mean something else.
 function replayPort() {
   const raw = process.env.ARENA_REPLAY_PORT
   if (!raw) return null
-  const n = Number(raw)
-  if (!Number.isInteger(n) || n < 1 || n > 65535) {
-    throw new HttpError(500, `ARENA_REPLAY_PORT must be an integer 1-65535 (got '${raw}')`)
+  const n = /^\d+$/.test(raw) ? Number(raw) : NaN
+  if (!(n >= 1 && n <= 65535)) {
+    throw new HttpError(500, `ARENA_REPLAY_PORT must be a decimal integer 1-65535 (got '${raw}')`)
   }
   return n
 }

@@ -12,12 +12,21 @@ const history = require('./history')
 const match = require('./match')
 
 let current = null // { child, port, tag, match, file, url, path }
-// Port of the most recent child WE killed. With an explicit ARENA_REPLAY_PORT the
-// next start reuses that same port, which may still be draining as the old child
-// dies — so the pre-spawn "already in use" check must not read our own corpse as a
-// foreign holder. With ephemeral ports this never matches (each start allocates a
-// fresh port, and the OS won't hand out one that is still bound).
-let lastReleasedPort = null
+// The child we just killed, WHILE IT IS STILL EXITING: { child, port }. With an
+// explicit ARENA_REPLAY_PORT the next start reuses that same port, which the outgoing
+// child may still hold as it dies — so the pre-spawn foreign-holder check must not read
+// our own corpse as a stranger. Strictly transient: cleared by that child's own `exit`
+// event. A sticky version of this (remembering "a port we once released") disabled the
+// check for the rest of the session and let a stranger that grabbed the port later be
+// served as our replay — the very defect the check exists to prevent.
+let dying = null
+let launchSeq = 0 // monotonic launch ticket: only the newest ticket may win
+let queue = Promise.resolve() // serializes launches — at most one spawn in flight
+
+// Has the child actually terminated? `exitCode` stays null when a child dies from a
+// signal (`signalCode` is set then), and `child.killed` only means "we delivered a
+// signal" — a child that is still serving through a pending SIGTERM is NOT dead.
+const exited = (child) => child.exitCode !== null || child.signalCode !== null
 
 // SIGTERM the child's whole process group (make → java); fall back to the child
 // alone if the group is already gone. Only ever called with a child we spawned.
@@ -25,12 +34,20 @@ function killTree(child) {
   try { process.kill(-child.pid, 'SIGTERM') } catch { try { child.kill('SIGTERM') } catch { /* gone */ } }
 }
 
+// Record the child we just killed as the (transient) owner of `port`, until it exits.
+function releasing(child, port) {
+  if (exited(child)) { dying = null; return } // already gone: nothing to exempt
+  dying = { child, port }
+  child.once('exit', () => { if (dying && dying.child === child) dying = null })
+}
+
 function stop() {
+  launchSeq++ // invalidate any launch in flight: an explicit stop cancels a pending start
   if (!current) return { stopped: false }
   const { child, port, tag, file } = current
   current = null
-  lastReleasedPort = port // it was ours; don't mistake it for a foreign holder next start
   killTree(child)
+  releasing(child, port)
   return { stopped: true, tag, file }
 }
 
@@ -86,7 +103,7 @@ function probe(port, timeoutMs = 8000, child = null) {
     // failure — fail fast instead of waiting out the 8s deadline.
     const onChildExit = () => { if (!settled) { settled = true; reject(new HttpError(502, `replay child exited before serving on port ${port}`)) } }
     if (child) {
-      if (child.exitCode !== null || child.killed) return onChildExit()
+      if (exited(child)) return onChildExit()
       child.on('exit', onChildExit)
     }
     const attempt = () => {
@@ -97,8 +114,10 @@ function probe(port, timeoutMs = 8000, child = null) {
         // Only a 200 means the replay server is actually serving /test.html; any
         // other status (e.g. a half-started server) keeps probing like an error.
         if (res.statusCode !== 200) { if (!settled) retry(); return }
-        // Port answered 200. If our child is already dead, the answerer is an orphan.
-        if (child && (child.exitCode !== null || child.killed)) { settled = true; if (child) child.removeListener('exit', onChildExit); return reject(inUse()) }
+        // Port answered 200. If our child is already dead, the answerer is a stranger.
+        // "Dead" means terminated, not merely signalled: a child still serving through
+        // a pending SIGTERM is ours, and doLaunch's post-serve guard reaps it.
+        if (child && exited(child)) { settled = true; child.removeListener('exit', onChildExit); return reject(inUse()) }
         settled = true
         if (child) child.removeListener('exit', onChildExit)
         resolve()
@@ -125,10 +144,8 @@ async function startMatch(id) {
   return launch(match.replayPath(id), { match: id, file: 'replay.json' })
 }
 
-let launchSeq = 0 // monotonic launch ticket: only the newest ticket may win
-let queue = Promise.resolve() // serializes launches — at most one spawn in flight
-
-const superseded = () => new HttpError(409, 'replay start superseded by a newer replay start')
+// A launch that lost its ticket: a newer start took over, or stop() cancelled it.
+const superseded = () => new HttpError(409, 'replay start superseded by a newer start or an explicit stop')
 
 // Serialize launches. There are `await`s before `spawn` (free-port allocation, the
 // port check), so two overlapping POST /api/replay calls — a double-clicked replay
@@ -136,16 +153,17 @@ const superseded = () => new HttpError(409, 'replay start superseded by a newer 
 // loser's detached make/java tree was then never recorded in `current`, so NOTHING
 // could kill it (not stop(), not shutdown.cleanup(), not the next start) and with
 // ephemeral ports nothing would ever notice it. Now each launch:
-//   - takes a ticket and stops any live child SYNCHRONOUSLY, so an in-flight
-//     predecessor's probe fast-fails on its child's exit instead of making the
-//     newcomer wait out an 8s deadline;
-//   - waits for the predecessor to SETTLE (rejections swallowed into `queue`, so a
-//     failed launch can never wedge the chain);
-//   - re-checks its ticket after every await and refuses to spawn — or kills what it
-//     spawned — once a newer launch has superseded it (see doLaunch).
+//   - stops any live child SYNCHRONOUSLY (which also invalidates the in-flight
+//     launch's ticket), so a predecessor's probe fast-fails on its child's exit
+//     instead of making the newcomer wait out an 8s deadline;
+//   - takes a ticket AFTER that stop (so it is the newest), then waits for the
+//     predecessor to SETTLE (rejections swallowed into `queue`, so a failed launch
+//     can never wedge the chain);
+//   - re-checks its ticket before spawning and again after the probe, and refuses to
+//     spawn — or reaps what it spawned — once it has been superseded (see doLaunch).
 function launch(replayAbs, meta) {
+  stop() // supersede any live child up front (ours by definition) + cancel pending starts
   const ticket = ++launchSeq
-  stop() // supersede any live child up front (ours by definition)
   const run = queue.then(() => doLaunch(replayAbs, meta, ticket))
   queue = run.then(() => {}, () => {})
   return run
@@ -153,18 +171,17 @@ function launch(replayAbs, meta) {
 
 async function doLaunch(replayAbs, meta, ticket) {
   const P = pathsFn()
-  if (ticket !== launchSeq) throw superseded() // a newer start queued behind us wins
   // An explicit ARENA_REPLAY_PORT override is used as-is; otherwise allocate a fresh
   // ephemeral free port (per start) and pass that concrete port to make.
   const port = P.REPLAY_PORT != null ? P.REPLAY_PORT : await freePort()
   // The replay port should be free. A foreign holder means our child could not bind it
   // and would race that server for the port (briefly serving ITS replay) — fail loudly
   // instead of false-succeeding (see portBound above for what this can actually catch
-  // per port mode). Skipped only for the port we ourselves just released, which can
-  // only match with an explicit ARENA_REPLAY_PORT (the outgoing child may still hold it
-  // as it dies — not a foreign holder); an ephemeral port never skips, so every start,
-  // not just the first of a session, gets the check.
-  if (port !== lastReleasedPort && await portBound(port)) {
+  // per port mode). Skipped only while the child we just killed is STILL EXITING and
+  // held this very port, which can only happen with an explicit ARENA_REPLAY_PORT (a
+  // fresh ephemeral port is practically never the one just released). Once that child
+  // is gone the check is back on — including for every later start in the session.
+  if (!(dying && dying.port === port) && await portBound(port)) {
     throw new HttpError(502, `replay port ${port} already in use by another process`)
   }
   if (ticket !== launchSeq) throw superseded() // don't spawn for a superseded launch
@@ -184,20 +201,22 @@ async function doLaunch(replayAbs, meta, ticket) {
     await probe(port, 8000, child)
   } catch (e) {
     if (current === entry) current = null
-    // lastReleasedPort deliberately stays put: this child never served, so whatever
-    // holds the port (if anything) is not ours and the next start must still check it.
+    // No `releasing()` here: this child never served, so whatever holds the port (if
+    // anything) is not ours and the next start must still check it.
     killTree(child)
-    if (ticket !== launchSeq) throw superseded() // our child was killed by the newcomer
+    if (ticket !== launchSeq) throw superseded() // a newer start, or stop(), took over
     const detail = stderr.trim().split('\n').slice(-3).join(' ')
     throw new HttpError(502, `${e.message}${detail ? ` — make output: ${detail}` : ''}`)
   }
-  // Serving — but if a newer launch has superseded us (or replaced `current`) since,
+  // Serving — but if a newer launch (or stop()) superseded us while we were coming up,
   // reap OUR child rather than leaving it detached and unreferenced, and fail clearly:
-  // never report success for a server that is about to be, or has been, replaced.
+  // never report success for a server that is about to be, or has been, replaced. This
+  // is the live path whenever a child outlasts the SIGTERM that superseded it (a JVM
+  // still starting up), which is exactly when it would otherwise be leaked.
   if (ticket !== launchSeq || current !== entry) {
     if (current === entry) current = null
-    lastReleasedPort = port // it was serving, so it may still hold the port as it dies
     killTree(child)
+    releasing(child, port) // it served, so it may still hold the port as it dies
     throw superseded()
   }
   return describe(entry)

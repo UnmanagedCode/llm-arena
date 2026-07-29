@@ -36,8 +36,16 @@ function isBound(port) {
   })
 }
 
-// Every fake-make invocation, i.e. every child that actually reached spawn.
-const spawnedChildren = (log) => fs.readFileSync(log, 'utf8').trim().split('\n').map((l) => JSON.parse(l)).map((e) => ({ pid: e.pid, port: Number(e.vars.PORT) }))
+const delay = (ms) => new Promise((r) => setTimeout(r, ms))
+
+// Every fake-make invocation, i.e. every child that actually reached spawn. Tolerates a
+// missing/empty log ([]): it is read from t.after too, where throwing would mask the
+// real assertion error and leave children behind.
+function spawnedChildren(log) {
+  if (!fs.existsSync(log)) return []
+  return fs.readFileSync(log, 'utf8').split('\n').filter((l) => l.trim())
+    .map((l) => JSON.parse(l)).map((e) => ({ pid: e.pid, port: Number(e.vars.PORT) }))
+}
 
 test('replay lifecycle: start serves, second start replaces first, stop cleans up', async () => {
   const root = tmp()
@@ -197,6 +205,40 @@ test('stop() then start() succeeds (fresh port each start, no false already-in-u
   replay.stop()
 })
 
+// Regression: the pre-spawn foreign-holder check must survive our own stop(). Keying
+// the skip on "a port we once released" made it STICKY — after the first stop() of a
+// session the check was disabled forever, so a stranger that later grabbed the explicit
+// replay port was served through the proxy as if it were our replay (defect #1 again,
+// this time invisible: start() 200s, status() reports our file). The skip is only
+// legitimate while the child we just killed is still exiting.
+test('replay.start still rejects a foreign holder after an earlier start+stop (explicit port)', async (t) => {
+  const root = tmp()
+  const runsDir = path.join(root, 'runs')
+  seedRun(runsDir, 'g', {}, { replays: { 'test-001.json': '{"agents":[{},{}]}', 'submit-001.json': '{"agents":[{}]}' } })
+  const port = await freePort()
+  Object.assign(process.env, {
+    RUNS_DIR: runsDir,
+    MCP_DIR: fakeMcp(root),
+    ARENA_REPLAY_PORT: String(port), // the same port every start — the sticky-skip case
+    MAKE: FAKE_MAKE,
+    FAKE_MAKE_REPLAY: '200',
+  })
+  const replay = require('../lib/replay')
+  const s1 = await replay.start('g', 'test-001.json')
+  assert.equal(s1.port, port)
+  assert.equal(replay.stop().stopped, true)
+  await waitFor(async () => !(await isBound(port)), { timeout: 5000 }) // our child is gone
+
+  // A stranger takes the port — answering 200 like a real replay server would, so a
+  // skipped check false-succeeds against it instead of failing on our child's bind.
+  const stranger = http.createServer((q, s) => s.end('STRANGER REPLAY'))
+  await new Promise((r) => stranger.listen(port, '127.0.0.1', r))
+  t.after(() => new Promise((r) => stranger.close(r)))
+
+  await assert.rejects(() => replay.start('g', 'submit-001.json'), /already in use/)
+  assert.equal(replay.status(), null)
+})
+
 // Regression for the concurrent-start orphan: two overlapping POST /api/replay calls
 // (a double-clicked replay button, two tabs, or clicking a.json then b.json) used to
 // BOTH reach spawn — the awaits before spawn let them interleave — and the loser's
@@ -228,9 +270,11 @@ test('two overlapping start() calls leave exactly one live child (no orphan, no 
   const live = replay.status()
   assert.ok(live, 'one replay server is live')
   const children = spawnedChildren(log)
-  // Every child but the live one must be reaped, and its port released.
+  // The loser must never even reach spawn here (its ticket is already stale when the
+  // queue lets it run) — one make invocation total, not two racing servers.
+  assert.equal(children.length, 1, 'the superseded launch did not spawn a child at all')
   await waitFor(() => children.filter((c) => alive(c.pid)).length === 1, { timeout: 5000 })
-  assert.deepEqual(children.filter((c) => alive(c.pid)).map((c) => c.pid), [live.pid], 'exactly one live child, the one in current')
+  assert.deepEqual(children.filter((c) => alive(c.pid)).map((c) => c.pid), [live.pid], 'the live child is the one in current')
   for (const c of children.filter((c) => c.pid !== live.pid)) {
     await waitFor(async () => !(await isBound(c.port)), { timeout: 5000 })
   }
@@ -245,6 +289,85 @@ test('two overlapping start() calls leave exactly one live child (no orphan, no 
     }
   }
   assert.ok(a.ok || b.ok, 'at least one of the two starts succeeded')
+})
+
+// The other shape of a concurrent start: the supersede lands AFTER the loser spawned,
+// and its child outlives the SIGTERM that superseded it (a JVM still starting up hasn't
+// installed a handler yet) and comes up serving. Nothing but that launch holds a
+// reference to it, so it must reap its own child post-probe instead of returning
+// success — otherwise the unkillable-orphan bug is back for this timing. Forced with a
+// stub that binds late and only honors SIGTERM once it has served.
+test('a start superseded after spawn reaps its own child (post-probe guard)', async (t) => {
+  const root = tmp()
+  const runsDir = path.join(root, 'runs')
+  const log = path.join(root, 'make.log')
+  seedRun(runsDir, 'g', {}, { replays: { 'test-001.json': '{"agents":[{},{}]}', 'submit-001.json': '{"agents":[{}]}' } })
+  Object.assign(process.env, {
+    RUNS_DIR: runsDir,
+    MCP_DIR: fakeMcp(root),
+    MAKE: FAKE_MAKE,
+    FAKE_MAKE_REPLAY: '200',
+    FAKE_MAKE_REPLAY_LATE: '400', // still coming up when the second start arrives
+    FAKE_MAKE_REPLAY_STUBBORN: '1', // and it outlives that start's SIGTERM
+    FAKE_MAKE_LOG: log,
+  })
+  const replay = require('../lib/replay')
+  t.after(() => { for (const c of spawnedChildren(log)) { try { process.kill(-c.pid, 'SIGKILL') } catch { /* gone */ } } })
+
+  const pa = replay.start('g', 'test-001.json')
+  await delay(150) // A has spawned and is probing; its stub has not bound yet
+  const pb = replay.start('g', 'submit-001.json')
+  const [a, b] = [await settle(pa), await settle(pb)]
+
+  const children = spawnedChildren(log)
+  assert.equal(children.length, 2, 'A really did spawn before being superseded')
+  assert.equal(a.ok, false, 'the superseded start must not report success')
+  assert.match(a.err.message, /supersed/)
+  assert.ok(b.ok, `the newer start won (${b.ok ? '' : b.err && b.err.message})`)
+  const live = replay.status()
+  assert.equal(live.pid, b.value.pid)
+  // A's child served (so its own SIGTERM handler was armed) — only the post-probe reap
+  // can kill it. Nothing else in the process holds a reference to it.
+  await waitFor(() => children.filter((c) => alive(c.pid)).length === 1, { timeout: 5000 })
+  assert.deepEqual(children.filter((c) => alive(c.pid)).map((c) => c.pid), [live.pid], 'the superseded child was reaped')
+  for (const c of children.filter((c) => c.pid !== live.pid)) {
+    await waitFor(async () => !(await isBound(c.port)), { timeout: 5000 }) // and its port is free
+  }
+})
+
+// F3: an explicit stop() during an in-flight start cancels it. The caller must get a
+// clear "superseded … or an explicit stop", not `502 replay child exited before serving`
+// — a clean user-initiated stop reported as a toolchain failure, which is what happens
+// if stop() doesn't invalidate the in-flight launch's ticket. The stub here honors the
+// stop's SIGTERM (no STUBBORN), so the launch's probe fails on the child's exit.
+test('stop() during an in-flight start cancels it and leaves nothing running', async (t) => {
+  const root = tmp()
+  const runsDir = path.join(root, 'runs')
+  const log = path.join(root, 'make.log')
+  seedRun(runsDir, 'g', {}, { replays: { 'test-001.json': '{"agents":[{},{}]}' } })
+  Object.assign(process.env, {
+    RUNS_DIR: runsDir,
+    MCP_DIR: fakeMcp(root),
+    MAKE: FAKE_MAKE,
+    FAKE_MAKE_REPLAY: '200',
+    FAKE_MAKE_REPLAY_LATE: '400',
+    FAKE_MAKE_LOG: log,
+  })
+  const replay = require('../lib/replay')
+  t.after(() => { for (const c of spawnedChildren(log)) { try { process.kill(-c.pid, 'SIGKILL') } catch { /* gone */ } } })
+
+  const started = settle(replay.start('g', 'test-001.json'))
+  await delay(150) // spawned, still probing
+  assert.equal(replay.stop().stopped, true)
+
+  const out = await started
+  assert.equal(out.ok, false, 'a stopped start must not resolve as success')
+  assert.match(out.err.message, /explicit stop/)
+  assert.equal(replay.status(), null)
+  const children = spawnedChildren(log)
+  assert.equal(children.length, 1)
+  await waitFor(() => children.every((c) => !alive(c.pid)), { timeout: 5000 })
+  await waitFor(async () => !(await isBound(children[0].port)), { timeout: 5000 })
 })
 
 // The probe accepts only a 200 on /test.html: a port that answers with anything else

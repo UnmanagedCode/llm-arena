@@ -36,7 +36,7 @@ Start it with `make web` (default http://localhost:8930). Tabs:
 - **Replays** — launch any replay (archived or from a live run, or a match) in the CodinGame
   viewer (iframed). One at a time: starting another replaces the running one, and two starts
   racing (double-click, two tabs) resolve to the later one — the superseded click reports
-  `replay start superseded by a newer replay start` instead of a viewer.
+  `replay start superseded by a newer start or an explicit stop` instead of a viewer.
 - **Build / Status** — toolchain versions (dotnet/java/node), engine+solution build state,
   ollama reachability + tag count; buttons to rebuild targets and reset the working tree,
   with streamed output.

@@ -70,9 +70,11 @@ ReplayServer binds the port Node chose, so no readback from the (opaque, package
 variant; Node pre-allocates and hands ReplayServer a concrete free port. A fresh port each start
 means instances can't collide on a shared default regardless of code-hub's web-port range (a fixed
 `PORT` offset would: code-hub assigns web PORTs across 30000–55000, so `PORT+10000` lands back
-inside that range). `ARENA_REPLAY_PORT` is validated where it's read (`paths.js`: integer
-1–65535); an unvalidated typo reached `net.connect` as `NaN` and surfaced as a bare `RangeError`
-500 + stack, and `0` was honored and burned the full 8s probe.
+inside that range). `ARENA_REPLAY_PORT` is validated where it's read (`paths.js`: plain decimal
+digits, 1–65535 — `Number()` alone would also accept `0x1F4`/`1e4`/`' 8930 '`); an unvalidated typo
+reached `net.connect` as `NaN` and surfaced as a bare `RangeError` 500 + stack, and `0` was honored
+and burned the full 8s probe. Because `server.js` resolves config before `listen()`, a bad value is
+**fatal at boot** (readable one-liner + exit 1), not a surprise at the first replay click.
 
 ### What the pre-spawn `portBound` check is actually worth
 
@@ -88,11 +90,22 @@ another process` when something is already bound. Its value depends on how the p
   is still worth catching (a wrong-replay race becomes a clean 502, and the caller's retry gets a
   fresh port), but it is not orphan detection.
 
-The check is skipped only for the port **we ourselves just released** (`lastReleasedPort`), which
-can only match with an explicit port — the outgoing child may still hold it as it dies, and that's
-not a foreign holder. It is *not* skipped on the ephemeral replace path: an earlier version keyed
-the skip on "we had a child" alone, which silently disabled the only deterministic check on every
-start after the first.
+**The skip must be transient — this is where two commits went wrong in opposite directions.** The
+only legitimate exemption is the child we *just* killed still holding the port as it exits (only
+possible with an explicit port; a fresh ephemeral port is practically never the one just released,
+~1/28k on a default `ip_local_port_range`). So the exemption is a **reference to that dying child**
+(`dying = { child, port }`), cleared by its own `exit` event — liveness, not history:
+
+- keying it on "we had a child" (`hadCurrent`) skipped the check on *every* replace, which with
+  ephemeral ports meant every start after the first ran with no deterministic defense at all;
+- keying it on "a port we once released" (`lastReleasedPort`, never cleared) was worse — after the
+  first `stop()` of a session the check was **permanently** off for that port, so a stranger that
+  grabbed the explicit replay port later got proxied to the user as their own replay: `start()`
+  200s, `status()` reports our file, the iframe shows someone else's game. Defect #1, reintroduced
+  by the commit that "fixed" the previous version.
+
+Pinned by two tests: the first start of a session with a foreign holder must reject, and so must a
+start *after* an earlier start+stop on the same explicit port.
 
 **Trade-off ephemeral ports introduced:** a replay server orphaned by `SIGKILL` (which skips
 `shutdown.js`'s reap) sits on a port nothing ever looks at again — it is **neither detected nor
@@ -110,23 +123,37 @@ would ever notice it either (reproduced 3/3: one leaked listener per double-clic
 caller 200ing with the *other* call's `file`/`port`/`pid`). Worse than the fixed-port bug it
 replaced, where a leak at least tripped the next start's check.
 
-So launches are **serialized**: each takes a monotonic ticket, synchronously `stop()`s any live
-child (so an in-flight predecessor's probe fast-fails on its child's exit instead of making the
-newcomer wait out the 8s deadline), then waits for the previous launch to **settle** — rejections
-swallowed into the chain, so a failed launch can't wedge it. Each launch re-checks its ticket
-after every `await`: superseded before `spawn` → don't spawn; superseded after → reap **its own**
-child and reject `409 replay start superseded by a newer replay start`. Returned metadata is built
-from the launch's own entry (`describe(entry)`), never read back out of module state, so a caller
-can't be handed another start's identity. Net effect of a double-click: one live server showing
-the second click's replay, first click gets a clear 409.
+So launches are **serialized**: a launch first synchronously `stop()`s any live child (so an
+in-flight predecessor's probe fast-fails on its child's exit instead of making the newcomer wait
+out the 8s deadline), *then* takes a monotonic ticket, then waits for the previous launch to
+**settle** — rejections swallowed into the chain, so a failed launch can't wedge it. It re-checks
+its ticket before `spawn` (stale → never spawns) and again after the probe (stale, or `current`
+replaced → reap **its own** child, then reject `409 replay start superseded by a newer start or an
+explicit stop`). Returned metadata is built from the launch's own entry (`describe(entry)`), never
+read back out of module state, so a caller can't be handed another start's identity. Net effect of
+a double-click: one live server showing the second click's replay, first click gets a clear 409.
+
+Two subtleties that keep the post-probe guard honest:
+
+- **`stop()` bumps the ticket counter**, so an explicit `POST /api/replay/stop` cancels a pending
+  start and that start reports the 409 above. Without it, a user-initiated stop surfaced as
+  `502 replay child exited before serving on port <P> — make output: …`: a clean cancel reported
+  as a toolchain failure.
+- **"our child is dead" means terminated, not signalled.** `child.killed` only records that we
+  delivered a signal; a child that outlives a SIGTERM (a JVM still starting up hasn't installed a
+  handler) and then comes up serving is still ours, so `probe` tests `exitCode`/`signalCode`
+  instead. That is exactly the case where the post-probe reap is the only thing holding a reference
+  to a detached, already-superseded child — the leak path this whole section exists to close.
+  (Both readings end up reaping the child today, since every kill path invalidates the ticket; the
+  precise predicate is what keeps the guard reachable rather than dead code.)
 
 The child is spawned **detached** (its own process group) so `stop()` can `kill(-pgid)` the whole
 make/java tree, and `lib/shutdown.js` (wired in `server.js` when run as main) reaps the replay +
 match children on `SIGTERM`/`SIGINT`/exit so a code-hub restart leaves no orphan. The child-aware
 `probe` (only a `200` on `/test.html` counts as serving; it fast-fails if the child exits before
-serving, and rejects if the port answers but our child is already dead) is a **fast-fail backstop
-for toolchain/TOCTOU failures, not a complete guarantee** against the simultaneous-bind race — a
-child that loses the bind race reads as alive until its `exit` event fires. Detached stays —
+serving, and rejects if the port answers but our child has already terminated) is a **fast-fail
+backstop for toolchain/TOCTOU failures, not a complete guarantee** against the simultaneous-bind
+race — a child that loses the bind race reads as alive until its `exit` event fires. Detached stays —
 removing it would make `kill(-pgid)` signal the Node server's own group; the shutdown reap is the
 compensating mechanism. `match.js` uses the same detached+group-kill pattern (kill-on-discard) and
 is reaped by the same shutdown handler.

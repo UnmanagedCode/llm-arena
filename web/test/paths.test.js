@@ -27,12 +27,21 @@ test('REPLAY_PORT is null when ARENA_REPLAY_PORT is unset (replay.js allocates)'
   assert.equal(paths().REPLAY_PORT, null)
 })
 
-// A malformed override must fail as a config error at read time. Left unvalidated it
-// reached net.connect as NaN/out-of-range and threw a bare RangeError (500 + stack,
-// no status), and '0' was truthy enough to be honored — then burned the 8s probe.
+// A malformed override must fail as a config error at read time (fatal at boot —
+// server.js reads paths() before listen()). Left unvalidated it reached net.connect as
+// NaN/out-of-range and threw a bare RangeError (500 + stack, no status), and '0' was
+// truthy enough to be honored — then burned the 8s probe. The contract is plain decimal
+// digits: '0x1F4'/'1e4'/' 8930 ' are values Number() would silently reinterpret.
 test('an invalid ARENA_REPLAY_PORT fails loudly as a config error', () => {
-  for (const bad of ['abc', '99999', '0', '-1', '8930.5', '65536']) {
+  for (const bad of ['abc', '99999', '0', '-1', '8930.5', '65536', '0x1F4', '1e4', ' 8930 ', '8930abc']) {
     process.env.ARENA_REPLAY_PORT = bad
-    assert.throws(() => paths(), (e) => e.status === 500 && /ARENA_REPLAY_PORT must be an integer 1-65535/.test(e.message), `rejected ${JSON.stringify(bad)}`)
+    assert.throws(() => paths(), (e) => e.status === 500 && /ARENA_REPLAY_PORT must be a decimal integer 1-65535/.test(e.message), `rejected ${JSON.stringify(bad)}`)
+  }
+})
+
+test('a valid ARENA_REPLAY_PORT is accepted at the range edges', () => {
+  for (const ok of ['1', '8931', '65535']) {
+    process.env.ARENA_REPLAY_PORT = ok
+    assert.equal(paths().REPLAY_PORT, Number(ok))
   }
 })

@@ -34,7 +34,10 @@ function createApp() {
 }
 
 if (require.main === module) {
-  const port = pathsFn().PORT
+  // Config is resolved before listen(), so a malformed value (e.g. ARENA_REPLAY_PORT)
+  // is fatal at boot by design — fail with a readable line, not an unhandled stack.
+  let port
+  try { port = pathsFn().PORT } catch (e) { console.error(`llm-arena web: bad config — ${e.message}`); process.exit(1) }
   const server = createApp().listen(port, () => console.log(`llm-arena web on http://localhost:${port}`))
   // Reap the detached replay/match children on shutdown so a restart (code-hub
   // SIGTERM) doesn't orphan them holding the replay port. No-op under test (tests
