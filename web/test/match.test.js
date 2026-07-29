@@ -1,0 +1,230 @@
+// Head-to-head match tests. Deterministic: `make` is stubbed through the
+// existing MAKE seam (testkit/fake-make.js), so no dotnet/java/engine is needed.
+// The one real-toolchain check is gated behind RUN_REAL_MATCH=1.
+const { test, afterEach } = require('node:test')
+const assert = require('node:assert')
+const fs = require('fs')
+const path = require('path')
+const { tmp, clearEnv, seedRun, fakeMcp, freePort, waitFor, FAKE_MAKE, REPO } = require('../testkit/helpers')
+
+afterEach(() => {
+  try { require('../lib/replay').stop() } catch { /* */ }
+  require('../lib/match').reset()
+  require('../lib/runs').reset()
+  clearEnv()
+})
+
+// Env for a match against the fake make + a fake mcp tree (baseline + opponents).
+function matchEnv(root, extra = {}) {
+  const runsDir = path.join(root, 'runs')
+  Object.assign(process.env, {
+    RUNS_DIR: runsDir,
+    MCP_DIR: fakeMcp(root),
+    MAKE: FAKE_MAKE,
+    WORK_ROOT: path.join(root, 'work'),
+    ...extra,
+  })
+  return runsDir
+}
+
+const settled = (match, id) => waitFor(() => match.get(id).status !== 'running', { timeout: 10000 })
+
+test('sides() lists the built-ins plus every run that has a bot', () => {
+  const root = tmp()
+  const runsDir = matchEnv(root)
+  seedRun(runsDir, 'with-bot', { model: 'opus' }, { solution: 'class A{}' })
+  seedRun(runsDir, 'no-bot', {}, {}) // archived but never wrote a solution.cs
+  const match = require('../lib/match')
+
+  const values = match.sides().map((s) => s.value)
+  assert.deepEqual(values.slice(0, 2), ['baseline', 'boss'])
+  assert.ok(values.includes('run:with-bot'))
+  assert.ok(!values.includes('run:no-bot'), 'a run with no solution.cs is not playable')
+  assert.match(match.sides().find((s) => s.value === 'run:with-bot').label, /with-bot · opus/)
+})
+
+test('a run-vs-run match reports scores, winner and a replay', async () => {
+  const root = tmp()
+  const runsDir = matchEnv(root, { FAKE_MAKE_SCORES: '11,4' })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  seedRun(runsDir, 'beta', {}, { solution: 'class Beta{}' })
+  const match = require('../lib/match')
+
+  const started = match.start({ a: 'run:alpha', b: 'run:beta', seed: '42' })
+  assert.equal(started.status, 'running')
+  assert.equal(started.seed, 42)
+  assert.deepEqual(started.a, { value: 'run:alpha', kind: 'run', label: 'alpha' })
+
+  await settled(match, started.id)
+  const m = match.get(started.id)
+  assert.equal(m.status, 'done')
+  assert.deepEqual(m.scores, { a: 11, b: 4 })
+  assert.equal(m.winner, 'alpha')
+  assert.equal(m.winnerSide, 0, 'side A (index 0) won by score, not by label')
+  assert.equal(m.hasReplay, true)
+  assert.deepEqual(m.summaries, ['turn 1: ok', 'game over']) // blanks dropped
+  assert.ok(match.logOf(started.id).includes('wrote result.json'))
+  assert.ok(fs.existsSync(match.replayPath(started.id)))
+})
+
+test('winner is resolved by side index, so same-label matches highlight one side; tie/null get null', async () => {
+  const root = tmp()
+  // Same-label match (baseline vs baseline): a clear winner still resolves to
+  // exactly one side index even though both labels are identical.
+  const runsDir = matchEnv(root, { FAKE_MAKE_SCORES: '9,2' })
+  const match = require('../lib/match')
+  const m = match.start({ a: 'baseline', b: 'baseline' })
+  await settled(match, m.id)
+  const done = match.get(m.id)
+  assert.equal(done.a.label, done.b.label, 'sanity: same-label match')
+  assert.equal(done.winnerSide, 0, 'side A wins by index, not by comparing labels')
+  assert.equal(done.winner, 'baseline')
+
+  // A tied score: no side wins (winnerSide null), winner is the literal "tie".
+  process.env.FAKE_MAKE_SCORES = '5,5' // read by fake-make at spawn
+  const tie = match.start({ a: 'baseline', b: 'boss', seed: '1' })
+  await settled(match, tie.id)
+  const t = match.get(tie.id)
+  assert.equal(t.winnerSide, null, 'a tie highlights neither side')
+  assert.equal(t.winner, 'tie')
+})
+
+test('discard() kills a still-running match child instead of orphaning it', async () => {
+  const root = tmp()
+  const pidFile = path.join(root, 'child.pid')
+  matchEnv(root, { FAKE_MAKE_HANG: pidFile })
+  const match = require('../lib/match')
+
+  const m = match.start({ a: 'baseline', b: 'boss' })
+  await waitFor(() => fs.existsSync(pidFile), { timeout: 5000 }) // fake make is up & hanging
+  const pid = Number(fs.readFileSync(pidFile, 'utf8').trim())
+  assert.equal(match.get(m.id).status, 'running')
+
+  // process still alive right now
+  assert.doesNotThrow(() => process.kill(pid, 0))
+
+  match.remove(m.id) // discard while running
+  await waitFor(() => { try { process.kill(pid, 0); return false } catch { return true } }, { timeout: 5000 })
+  assert.throws(() => match.get(m.id), /no match/)
+})
+
+test('sides resolve to the right make vars: boss is a command, bots are sources', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const runsDir = matchEnv(root, { FAKE_MAKE_LOG: logPath })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const match = require('../lib/match')
+
+  const m = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, m.id)
+
+  const { vars } = JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').pop())
+  assert.equal(vars.BCMD, 'python3 config/Boss.py') // from opponents.json, uncompiled
+  assert.equal(vars.BNAME, 'boss')
+  assert.equal(vars.ANAME, 'alpha')
+  assert.ok(vars.A.endsWith('a.cs'), 'the bot source is materialised next to the match')
+  assert.equal(fs.readFileSync(vars.A, 'utf8'), 'class Alpha{}')
+  assert.equal(vars.ACMD, undefined)
+  assert.equal(vars.SEED, undefined, 'no seed var when none was given')
+
+  // baseline is a compiled side too, sourced from the mcp tree.
+  const m2 = match.start({ a: 'baseline', b: 'baseline' })
+  await settled(match, m2.id)
+  const second = JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').pop())
+  assert.equal(fs.readFileSync(second.vars.A, 'utf8'), 'class Baseline {}\n')
+  assert.equal(second.vars.ANAME, 'baseline')
+})
+
+test('start() validates sides and seed', () => {
+  const root = tmp()
+  matchEnv(root)
+  const match = require('../lib/match')
+
+  assert.throws(() => match.start({ a: 'run:nope', b: 'boss' }), /no solution.cs to play/)
+  assert.throws(() => match.start({ a: 'boss' }), /invalid side/)
+  assert.throws(() => match.start({ a: 'boss', b: 'sideways' }), /invalid side/)
+  assert.throws(() => match.start({ a: 'run:../../etc', b: 'boss' }), /invalid tag/)
+  assert.throws(() => match.start({ a: 'boss', b: 'baseline', seed: '1.5' }), /seed must be an integer/)
+  assert.throws(() => match.start({ a: 'boss', b: 'baseline', seed: 'abc' }), /seed must be an integer/)
+})
+
+test('a failed match is reported, not silently swallowed', async () => {
+  const root = tmp()
+  matchEnv(root, { FAKE_MAKE_FAIL: '1' })
+  const match = require('../lib/match')
+
+  const m = match.start({ a: 'baseline', b: 'boss' })
+  await settled(match, m.id)
+  const done = match.get(m.id)
+  assert.equal(done.status, 'failed')
+  assert.match(done.error, /exit 2/)
+  assert.equal(done.hasReplay, false)
+  assert.ok(match.logOf(m.id).includes('boom'))
+})
+
+test('list is newest-first; delete drops the record and its temp dir', async () => {
+  const root = tmp()
+  matchEnv(root)
+  const match = require('../lib/match')
+
+  const m1 = match.start({ a: 'baseline', b: 'boss' })
+  const m2 = match.start({ a: 'boss', b: 'baseline' })
+  await settled(match, m1.id); await settled(match, m2.id)
+
+  assert.deepEqual(match.list().map((m) => m.id), [m2.id, m1.id])
+  const dir = path.dirname(match.replayPath(m1.id))
+  assert.deepEqual(match.remove(m1.id), { id: m1.id, deleted: true })
+  assert.equal(fs.existsSync(dir), false, 'the temp dir goes with the record')
+  assert.throws(() => match.get(m1.id), /no match/)
+  assert.throws(() => match.get('../etc'), /invalid match id/)
+})
+
+test('build trees are pruned once the game is over; only the replay is kept', async () => {
+  const root = tmp()
+  matchEnv(root)
+  const match = require('../lib/match')
+  const m = match.start({ a: 'baseline', b: 'baseline' })
+  await settled(match, m.id)
+
+  const dir = path.dirname(match.replayPath(m.id))
+  assert.deepEqual(fs.readdirSync(dir).sort(), ['a.cs', 'b.cs', 'replay.json', 'result.json'])
+})
+
+test('replay.startMatch serves a match replay through the same one-at-a-time server', async () => {
+  const root = tmp()
+  matchEnv(root, { ARENA_REPLAY_PORT: String(await freePort()), MAKE: 'make' })
+  // The match itself still needs the fake make; the replay server needs the fake
+  // mcp Makefile. Run the match with MAKE stubbed, then switch to real make.
+  process.env.MAKE = FAKE_MAKE
+  const match = require('../lib/match')
+  const m = match.start({ a: 'baseline', b: 'boss' })
+  await settled(match, m.id)
+  process.env.MAKE = 'make'
+
+  const replay = require('../lib/replay')
+  const s = await replay.startMatch(m.id)
+  assert.equal(s.match, m.id)
+  assert.equal(s.tag, null)
+  assert.equal(s.path, '/replay/view/test.html')
+  assert.equal(replay.status().match, m.id)
+  replay.stop()
+
+  await assert.rejects(() => replay.startMatch('m-nope'), /no match/)
+})
+
+// Real toolchain: compiles the checked-in baseline twice and plays a real game.
+// Needs `make setup` (dotnet + a built engine), so it is opt-in.
+test('real match: baseline vs baseline plays a game', { skip: !process.env.RUN_REAL_MATCH }, async () => {
+  const root = tmp()
+  Object.assign(process.env, { RUNS_DIR: path.join(root, 'runs'), MCP_DIR: path.join(REPO, 'mcp'), MAKE: 'make' })
+  const match = require('../lib/match')
+  const m = match.start({ a: 'baseline', b: 'baseline' })
+  await waitFor(() => match.get(m.id).status !== 'running', { timeout: 600000, interval: 500 })
+
+  const done = match.get(m.id)
+  assert.equal(done.status, 'done', match.logOf(m.id))
+  assert.equal(typeof done.scores.a, 'number')
+  assert.equal(typeof done.scores.b, 'number')
+  assert.ok(done.hasReplay)
+  assert.ok(fs.statSync(match.replayPath(m.id)).size > 0, 'the replay is a real game.json')
+})

@@ -45,12 +45,38 @@ come from the isolated work copy `WORK_ROOT/<tag>/` (archived only on exit). A t
 active and archived (reused tag) is listed once, as the active row. `tag` must match
 `[A-Za-z0-9._-]+`.
 
+### Matches (head-to-head)
+| Method + path | Body | Result |
+|---|---|---|
+| `GET /api/matches/sides` | — | `[{value,kind,label}]` — everything playable right now |
+| `POST /api/matches` | `{a,b,seed?}` | `201 <match>` starts a match |
+| `GET /api/matches` | — | `[<match>]`, newest first |
+| `GET /api/matches/:id` | — | `<match>` |
+| `GET /api/matches/:id/stream` | — | **SSE**; events below |
+| `DELETE /api/matches/:id` | — | `{id,deleted:true}` |
+
+A **side** (`a`/`b`) is a flat string: `"boss"` (command from `mcp/opponents/opponents.json`),
+`"baseline"` (`mcp/baseline/solution.cs`), or `"run:<tag>"` (that run's `solution.cs` — work copy
+while it runs, archive after). `seed` must be an integer if present. Errors: `400` invalid
+side/seed/match id, `404` unknown run or a run with no `solution.cs`, `422` no baseline/boss
+configured.
+
+`<match>` = `{id, a:{value,kind,label}, b:{…}, seed, status:"running"|"done"|"failed",
+startedAt, finished, winner, scores:{a,b}, failCause, summaries[], hasReplay, error}`.
+Matches are **in-memory only** (last 20, dropped on restart — `GET /api/matches/:id` then 404s);
+they are reproducible from `seed` + the two sides.
+
+`GET /api/matches/:id/stream` SSE events:
+- `log` `"<text>"` — build + game output (the log captured so far is replayed on connect)
+- `status` `"done"|"failed"`
+- `end` `<match>` — the final record; the stream then closes
+
 ### Replay / status / config / manage
 | Method + path | Body | Result |
 |---|---|---|
-| `POST /api/replay` | `{tag,file}` | `{tag,file,port,url,path,pid}` (stops any previous) |
+| `POST /api/replay` | `{tag,file}` or `{match}` | `{tag,match,file,port,url,path,pid}` (stops any previous) |
 | `POST /api/replay/stop` | — | `{stopped}` |
-| `GET /api/replay/status` | — | `{tag,file,port,url,path,pid}` or `null` |
+| `GET /api/replay/status` | — | `{tag,match,file,port,url,path,pid}` or `null` |
 | `GET /replay/view/*` · `GET /replay/*` | — | non-JSON; reverse-proxy to the live replay server (loopback `ARENA_REPLAY_PORT`), **mount prefix stripped** → replay root. The iframe entry (`/replay/view/test.html`) and the viewer's parent-relative imports (`../config.js`, `../core/*` from app.js) land here. `502` when no replay server running. |
 | `GET /core/*` · `/graphics/*` · `/endscreen-module/*` · `/services/*` · `/config.js` · `/demo.js` · `/assets.js` | — | non-JSON; reverse-proxy **verbatim** (no prefix strip — these ARE the replay-root paths). The viewer issues these root-absolute against the app origin (the `viewerUrl: '/core/Drawer.js'` postMessage, and `../` escapes from `/core/Drawer.js`); they escape `/replay/view`, so they need their own mounts. `502` when no replay server running. |
 | `GET /api/status` | — | `{toolchain[],build{...},ollama{reachable,count,models}}` |

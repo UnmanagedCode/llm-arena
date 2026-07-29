@@ -37,6 +37,7 @@ function showTab(name) {
   if (name === 'history') loadHistory()
   if (name === 'build') loadStatus()
   if (name === 'live') loadActive()
+  if (name === 'match') { loadMatchSides(); loadMatches() }
 }
 
 // ---- start form + models ----
@@ -336,6 +337,128 @@ $('#promote-run').addEventListener('click', async () => {
   try { await streamText('/api/manage/promote', { tag: detailTag }, (c) => { out += c }); msg.textContent = 'Promoted to working tree.'; msg.className = 'msg ok' }
   catch (e) { msg.textContent = e.message; msg.className = 'msg err' }
 })
+
+// ---- match (head-to-head) ----
+// A match plays two bots against each other through the challenge engine. Results
+// live only in this server session (reproducible from seed + sides), so the panel
+// offers Re-run rather than persistence.
+let matchId = null
+let matchStream = null
+
+// Badge/label for a finished match: the winning side's name, "tie" only for an
+// actual tied score, or "unknown" when there is no winner (failCause / null
+// scores). Reserve "tie" — never fall back to it for a null winner.
+function winnerLabel(m) {
+  if (m.winner === 'tie') return 'tie'
+  return m.winner || 'unknown'
+}
+
+async function loadMatchSides() {
+  const sides = await api('/api/matches/sides').catch(() => [])
+  const opts = sides.map((s) => `<option value="${esc(s.value)}">${esc(s.label)}</option>`).join('')
+  for (const sel of [$('#match-a'), $('#match-b')]) {
+    const keep = sel.value
+    sel.innerHTML = opts || '<option value="">(nothing to play — archive a run first)</option>'
+    if (keep && sides.some((s) => s.value === keep)) sel.value = keep
+  }
+  // Default to two different sides so the first click is meaningful.
+  if (!$('#match-a').value && sides[0]) $('#match-a').value = sides[0].value
+  if (!$('#match-b').value) $('#match-b').value = (sides[1] || sides[0] || {}).value || ''
+}
+
+async function loadMatches() {
+  const rows = await api('/api/matches').catch(() => [])
+  const ul = $('#match-list')
+  ul.innerHTML = rows.length
+    ? rows.map((m) => `<li data-id="${esc(m.id)}"><span>${esc(m.a.label)} vs ${esc(m.b.label)}</span>
+        <span class="badge ${esc(m.status)}">${esc(m.status === 'done' ? winnerLabel(m) : m.status)}</span></li>`).join('')
+    : '<li class="msg">No matches this session.</li>'
+  $$('#match-list [data-id]').forEach((li) => li.addEventListener('click', () => openMatch(li.dataset.id)))
+  $$('#match-list li').forEach((li) => li.classList.toggle('sel', li.dataset.id === matchId))
+}
+
+$('#match-form').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  await playMatch({ a: $('#match-a').value, b: $('#match-b').value, seed: $('#match-seed').value })
+})
+
+async function playMatch(body) {
+  const msg = $('#match-msg')
+  msg.textContent = 'Starting…'; msg.className = 'msg'
+  try {
+    const m = await api('/api/matches', { method: 'POST', body })
+    msg.textContent = ''
+    await openMatch(m.id)
+    loadMatches()
+  } catch (err) { msg.textContent = err.message; msg.className = 'msg err' }
+}
+
+// Show a match and follow it: the stream replays the log so far, so this is the
+// same path whether the match is still running or already finished.
+async function openMatch(id) {
+  matchId = id
+  const m = await api(`/api/matches/${encodeURIComponent(id)}`)
+  $('#match-title').textContent = `${m.a.label} vs ${m.b.label}${m.seed != null ? ` · seed ${m.seed}` : ''}`
+  $('#match-frame').hidden = true
+  $('#match-log').textContent = ''
+  renderMatch(m)
+  loadMatches()
+
+  if (matchStream) matchStream.close()
+  const es = new EventSource(`/api/matches/${encodeURIComponent(id)}/stream`)
+  matchStream = es
+  const log = $('#match-log')
+  es.addEventListener('log', (e) => { log.textContent += JSON.parse(e.data); log.scrollTop = log.scrollHeight })
+  es.addEventListener('end', (e) => { es.close(); renderMatch(JSON.parse(e.data)); loadMatches() })
+  es.onerror = () => { /* server closed; the end event handles cleanup */ }
+}
+
+function renderMatch(m) {
+  const st = $('#match-status')
+  st.textContent = m.status
+  st.className = `badge ${m.status}`
+  const box = $('#match-result')
+  if (m.status === 'running') {
+    box.innerHTML = '<p class="msg">Compiling both bots and playing the game…</p>'
+  } else if (m.status === 'failed') {
+    box.innerHTML = `<p class="msg err">${esc(m.error || 'match failed')}</p>`
+  } else {
+    const side = (s, score, win) => `<div class="side${win ? ' win' : ''}">
+      <div class="who">${esc(s.label)}${win ? ' 🏆' : ''}</div><div class="pts">${esc(score ?? '?')}</div></div>`
+    box.innerHTML = `<div class="scoreline">
+        ${side(m.a, m.scores?.a, m.winnerSide === 0)}
+        <span class="vs">vs</span>
+        ${side(m.b, m.scores?.b, m.winnerSide === 1)}
+      </div>
+      <p class="msg">Winner: ${esc(winnerLabel(m))}${m.failCause ? ` · failCause: ${esc(m.failCause)}` : ''}</p>
+      ${m.summaries.length ? `<h4>referee summaries</h4><pre class="code">${esc(m.summaries.join('\n'))}</pre>` : ''}`
+  }
+  const done = m.status !== 'running'
+  $('#match-rerun').hidden = !done
+  $('#match-delete').hidden = !done
+  $('#match-replay').hidden = !(done && m.hasReplay)
+  $('#match-rerun').onclick = () => playMatch({ a: m.a.value, b: m.b.value, seed: m.seed ?? '' })
+  $('#match-delete').onclick = async () => {
+    await api(`/api/matches/${encodeURIComponent(m.id)}`, { method: 'DELETE' })
+    matchId = null
+    $('#match-title').textContent = 'No match yet'
+    $('#match-result').innerHTML = ''; $('#match-status').textContent = ''
+    $$('#match-rerun, #match-delete, #match-replay').forEach((b) => { b.hidden = true })
+    $('#match-frame').hidden = true
+    loadMatches()
+  }
+  $('#match-replay').onclick = async () => {
+    const msg = $('#match-msg'); msg.textContent = 'Starting replay viewer…'; msg.className = 'msg'
+    try {
+      // Same relative proxy path the history replays use (works over the code-hub
+      // LAN proxy, which fronts only the app port).
+      const r = await api('/api/replay', { method: 'POST', body: { match: m.id } })
+      const frame = $('#match-frame')
+      frame.src = r.path || r.url; frame.hidden = false
+      msg.textContent = ''
+    } catch (e) { msg.textContent = e.message; msg.className = 'msg err' }
+  }
+}
 
 // ---- build / status ----
 async function loadStatus() {

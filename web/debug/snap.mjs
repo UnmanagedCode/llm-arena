@@ -53,7 +53,10 @@ async function main() {
 
   const srv = await bootServer({
     cwd: WEB, entry: 'server.js',
-    env: { RUNS_DIR: runsDir, LOGS_DIR: logsDir },
+    // MAKE is stubbed so the Match tab's golden path (play → result → replay
+    // button) runs without dotnet/java/a built engine; MCP_DIR stays real so the
+    // side picker reads the actual baseline + opponents.json.
+    env: { RUNS_DIR: runsDir, LOGS_DIR: logsDir, MAKE: path.join(WEB, 'testkit', 'fake-make.js') },
   })
   console.log(`server: ${srv.url}`)
   const shots = []
@@ -86,9 +89,24 @@ async function main() {
       }
       await shot('05-detail-replay')
 
+      // Match: drive the golden path (pick two sides → play → result), not a
+      // static shot of an empty picker.
+      await clickTab('match')
+      // <option>s are never "visible" — wait on the count instead.
+      await page.waitForFunction(() => document.querySelector('#match-a').options.length > 1)
+      await page.selectOption('#match-a', 'run:opus-demo')
+      await page.selectOption('#match-b', 'boss')
+      await page.fill('#match-seed', '42')
+      await shot('06-match-picker')
+
+      await page.click('#match-form button[type=submit]')
+      await page.waitForSelector('#match-status.done', { timeout: 15000 })
+      await page.waitForTimeout(300)
+      await shot('07-match-result')
+
       await clickTab('build')
       await page.waitForSelector('#toolchain li')
-      await shot('06-build-status')
+      await shot('08-build-status')
     }, { viewport: { width: 1680, height: 1050 } })
   } finally {
     await srv.close()

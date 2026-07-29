@@ -13,6 +13,7 @@
       <button data-tab="start" class="active">Start</button>
       <button data-tab="live">Live</button>
       <button data-tab="history">History</button>
+      <button data-tab="match">Match</button>
       <button data-tab="build">Build&nbsp;/&nbsp;Status</button>
     </nav>
   </header>
@@ -151,6 +152,52 @@
               <iframe id="replay-frame" hidden></iframe>
             </div>
           </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- MATCH -->
+    <section id="tab-match" class="tab">
+      <h2>Head-to-head match</h2>
+      <form id="match-form" class="card">
+        <div class="row">
+          <label>Bot A
+            <select id="match-a" required></select>
+          </label>
+          <label>Bot B
+            <select id="match-b" required></select>
+          </label>
+          <label>Seed (optional)
+            <input id="match-seed" type="number" step="1" placeholder="engine picks" />
+          </label>
+        </div>
+        <div class="row">
+          <button type="submit" class="primary">Play match</button>
+          <span id="match-msg" class="msg"></span>
+        </div>
+        <p class="msg">Matches are not saved — set a seed to make a match reproducible: re-run
+          replays the same two bots, and reproduces the same game only when a seed was given
+          (without one the engine picks a fresh random game).</p>
+      </form>
+
+      <div class="split">
+        <aside class="card">
+          <h3>This session's matches</h3>
+          <ul id="match-list" class="list"></ul>
+        </aside>
+        <div class="card grow">
+          <div class="row between">
+            <h3 id="match-title">No match yet</h3>
+            <span id="match-status" class="badge"></span>
+          </div>
+          <div class="row">
+            <button id="match-rerun" hidden>Re-run</button>
+            <button id="match-replay" hidden>Watch replay ▶</button>
+            <button id="match-delete" class="danger" hidden>Discard</button>
+          </div>
+          <div id="match-result"></div>
+          <iframe id="match-frame" hidden></iframe>
+          <pre id="match-log" class="code output"></pre>
         </div>
       </div>
     </section>

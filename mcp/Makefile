@@ -49,6 +49,9 @@ help:
 	@echo "  make verify     - print toolchain versions"
 	@echo "  make replay REPLAY=replays/test-001.json [PORT=8888]"
 	@echo "                  - serve a saved replay at http://localhost:PORT/test.html"
+	@echo "  make match OUT=<dir> A=<a.cs>|ACMD=<cmd> B=<b.cs>|BCMD=<cmd> [SEED=n]"
+	@echo "                  - play two arbitrary bots head-to-head; writes"
+	@echo "                    OUT/result.json + OUT/replay.json"
 	@echo "  make reset      - restore the clean baseline solution.cs; clear run scratch"
 	@echo "  make save NAME=x    - snapshot the current run (solution + replays + streams)"
 	@echo "                        auto-bundles transcript from .run-log if present"
@@ -147,6 +150,27 @@ replay:
 	echo "Serving $$replay_abs at http://localhost:$(PORT)/test.html (Ctrl-C to stop)"; \
 	cd $(CHALLENGE) && java -cp "target/classes:target/test-classes:$$(cat target/deps-classpath.txt):$(CURDIR)/$(BIN_DIR)" \
 		ReplayServer $(PORT) "$$replay_abs"
+
+# Play two arbitrary bots head-to-head, outside the shared working tree and
+# outside the test/submit budgets. Each side is either a solution.cs to compile
+# (A= / B=) or a ready-made agent command (ACMD= / BCMD=, e.g. the boss).
+# Writes OUT/result.json (the SolutionRunner JSON) and OUT/replay.json (the
+# game.json the viewer consumes — serve it with `make replay REPLAY=...`).
+# The recipe stays thin: it only resolves the paths/classpath the engine needs
+# (single-sourced here, exactly like `replay`) and hands off to match.sh.
+MATCH_TIMEOUT ?= 300
+
+.PHONY: match
+match:
+	@test -n "$(OUT)" || { echo "usage: make match OUT=<dir> A=<a.cs>|ACMD=<cmd> B=<b.cs>|BCMD=<cmd> [ANAME=] [BNAME=] [SEED=] [MATCH_TIMEOUT=300]"; exit 2; }
+	@OUT="$(abspath $(OUT))" \
+	 A="$(A)" ACMD="$(ACMD)" ANAME="$(ANAME)" \
+	 B="$(B)" BCMD="$(BCMD)" BNAME="$(BNAME)" \
+	 SEED="$(SEED)" MATCH_TIMEOUT="$(MATCH_TIMEOUT)" \
+	 CHALLENGE_DIR="$(abspath $(CHALLENGE))" \
+	 CSPROJ="$(abspath solution/solution.csproj)" \
+	 RUNNER_CP="$(abspath $(BIN_DIR)):$(abspath $(CHALLENGE))/target/classes:$(abspath $(CHALLENGE))/target/test-classes:$$(cat $(DEPS_CP) 2>/dev/null)" \
+	 bash $(CURDIR)/runner/match.sh
 
 # --- run state: reset / save / restore -------------------------------------
 # A "run" is the bot plus its artifacts: solution.cs, the captured replays and

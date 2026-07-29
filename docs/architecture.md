@@ -36,8 +36,38 @@ re-implementing them:
   `harness/summarize.js`); a missing/empty runs dir yields `[]`.
 - **replay.js** shells `make -C mcp replay` (classpath stays single-sourced in the Makefile),
   keeping exactly one child; health-checks `/test.html` before returning.
+- **match.js** shells `make -C mcp match` (same reason as replay), keeping an in-memory
+  registry + log bus; see below.
 - **transcript rendering** is `harness/render-transcript.js` (`parseRecords`/`blocksToMarkdown`),
   shared by the archive step and the UI — no python in either path.
+
+## Head-to-head matches
+
+The engine plays two *arbitrary* agents: `MultiplayerGameRunner.addAgent(cmd, name)` is called
+twice with plain command strings (`mcp/runner/SolutionRunner.java`), so a match is one real game,
+not two games compared. Only `mcp/server.js`'s `test`/`submit` fix one side to a configured
+opponent — that is tool policy, not an engine limit.
+
+`make -C mcp match OUT=<dir> A=<a.cs>|ACMD=<cmd> B=… [ANAME= BNAME= SEED= MATCH_TIMEOUT=300]`
+resolves the classpath/paths (single-sourced in the Makefile, as `replay` does) and runs
+`mcp/runner/match.sh`, which:
+1. Preflights loudly (`bin/SolutionRunner.class`, engine `target/classes`, `dotnet`, and a
+   whitespace-free `OUT` — the engine tokenises agent commands on spaces).
+2. Builds each `A=`/`B=` source into `OUT/{a,b}/` with a copy of `solution/solution.csproj`
+   (separate dirs, so both yield the csproj's fixed `solution.dll`). Sequential — concurrent
+   restores contend on the NuGet lock. An `ACMD=`/`BCMD=` side (the boss) skips this.
+3. Runs `SolutionRunner` under `timeout`, cwd = challenge dir (so `config/Boss.py` resolves),
+   writing `OUT/replay.json` and extracting the sentinel-delimited JSON into `OUT/result.json`.
+
+No `agent-wrapper.sh` teeing (that is a `test`-tool affordance for the agent, and would capture
+only one side), no budget counters, no shared-tree writes.
+
+`web/lib/match.js` resolves sides (`boss` → `opponents.json`, `baseline` → `mcp/baseline`,
+`run:<tag>` → `history.solutionPath()`, which already prefers a live run's work copy), spawns the
+target, and turns `result.json` into the record the UI reads. Matches are **ephemeral by
+decision**: reproducible from seed + sides, so each runs in a temp dir under a session-scoped
+`mkdtemp` root, the build trees are pruned once the game ends (only `replay.json` must outlive
+it, to stay servable), the registry keeps the last 20, and the root is removed on process exit.
 
 ## On-disk state
 
@@ -45,6 +75,8 @@ re-implementing them:
   [.wiki/harness-adapter.md](../.wiki/harness-adapter.md)).
 - `harness/logs/web-<ts>-<tag>.jsonl` — live transcript of a web-started run (tailed for SSE).
 - `harness/.work/<tag>/` — a run's isolated copy (created and removed by `run-one.sh`).
+- `$TMPDIR/arena-match-*/<id>/` — a match's scratch (bot sources + `replay.json`); session-scoped,
+  never committed, removed on exit. Matches are the only web feature with no persisted state.
 - `web/data/claude-models.json` — the curated editable claude model list.
 
 All web paths are overridable via env (see web/README.md) — the seam tests use.
@@ -58,6 +90,10 @@ All web paths are overridable via env (see web/README.md) — the seam tests use
   test asserts the archive contents and parsed meta.
 - Stubs: `RUN_ONE_CMD` (records resume argv/env), `MAKE` (records reset/promote/build argv),
   a fake `mcp/Makefile` `replay` target (binds `$PORT`), a local ollama stub server.
+- Match tests stub `make` with `web/testkit/fake-make.js` through the same `MAKE` seam: it
+  records its argv/vars (`FAKE_MAKE_LOG`) and writes canned `result.json`/`replay.json`, so no
+  dotnet/java/engine is needed. `FAKE_MAKE_FAIL`/`FAKE_MAKE_SCORES` drive the failure and score
+  paths. The real toolchain path is one opt-in test, `RUN_REAL_MATCH=1` (needs `make setup`).
 - **Support files (fakes, helpers) live in `web/testkit/`, not `web/test/`** — `node --test`
   runs *every* `.js` under `test/` as a test file (`fake-claude.js` would hang on stdin).
 - Visual: `web/debug/snap.mjs` boots the server against seeded fixtures via code-playwright.

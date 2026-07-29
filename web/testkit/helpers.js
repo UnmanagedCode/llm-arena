@@ -9,6 +9,7 @@ const net = require('net')
 const REPO = path.resolve(__dirname, '..', '..')
 const HARNESS_DIR = path.join(REPO, 'harness')
 const FAKE_CLAUDE = path.join(__dirname, 'fake-claude.js')
+const FAKE_MAKE = path.join(__dirname, 'fake-make.js')
 
 function tmp(prefix = 'arena-web-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -19,8 +20,13 @@ function fakeMcp(root) {
   const mcp = path.join(root, 'mcp')
   fs.mkdirSync(path.join(mcp, 'solution'), { recursive: true })
   fs.mkdirSync(path.join(mcp, 'baseline'), { recursive: true })
+  fs.mkdirSync(path.join(mcp, 'opponents'), { recursive: true })
   fs.writeFileSync(path.join(mcp, 'server.js'), '// fake arena server\n')
   fs.writeFileSync(path.join(mcp, 'baseline', 'solution.cs'), 'class Baseline {}\n')
+  // Same shape as the real registry — match.js resolves the boss side from it.
+  fs.writeFileSync(path.join(mcp, 'opponents', 'opponents.json'), JSON.stringify({
+    opponents: { boss: 'python3 config/Boss.py' }, testAvailable: ['boss', 'self'], submitOpponent: 'boss',
+  }))
   // reset seeds solution.cs; replay serves any path (stands in for ReplayServer.java).
   fs.writeFileSync(path.join(mcp, 'Makefile'), [
     'PORT ?= 8888',
@@ -66,7 +72,8 @@ function runEnv(root, extra = {}) {
 }
 
 function clearEnv() {
-  for (const k of ['HARNESS_DIR', 'MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'CLAUDE', 'PROMPT', 'RUN_ONE_CMD', 'MAKE', 'OLLAMA_URL', 'ARENA_REPLAY_PORT', 'CLAUDE_MODELS_FILE', 'OLLAMA_MODELS_FILE', 'FAKE_BLOCK', 'FAKE_DUMP_ENV', 'RESUME_SID', 'OPENROUTER_API_KEY', 'OPENROUTER_BASE_URL', 'OPENROUTER_AUTO_COMPACT_WINDOW']) {
+  for (const k of ['HARNESS_DIR', 'MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'CLAUDE', 'PROMPT', 'RUN_ONE_CMD', 'MAKE', 'OLLAMA_URL', 'ARENA_REPLAY_PORT', 'CLAUDE_MODELS_FILE', 'OLLAMA_MODELS_FILE', 'FAKE_BLOCK', 'FAKE_DUMP_ENV', 'RESUME_SID', 'OPENROUTER_API_KEY', 'OPENROUTER_BASE_URL', 'OPENROUTER_AUTO_COMPACT_WINDOW',
+    'FAKE_MAKE_LOG', 'FAKE_MAKE_FAIL', 'FAKE_MAKE_SCORES', 'FAKE_MAKE_HANG']) {
     delete process.env[k]
   }
 }
@@ -103,4 +110,4 @@ function freePort() {
   })
 }
 
-module.exports = { tmp, fakeMcp, fakePrompt, runEnv, clearEnv, seedRun, waitFor, freePort, HARNESS_DIR, FAKE_CLAUDE, REPO }
+module.exports = { tmp, fakeMcp, fakePrompt, runEnv, clearEnv, seedRun, waitFor, freePort, HARNESS_DIR, FAKE_CLAUDE, FAKE_MAKE, REPO }

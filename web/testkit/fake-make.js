@@ -1,0 +1,62 @@
+#!/usr/bin/env node
+// Stand-in for `make` in match tests: injected via the existing MAKE seam so no
+// dotnet/java/engine is needed. Understands `-C <dir> match OUT=... A=... ...`,
+// records its argv, and writes the two files mcp/runner/match.sh would produce.
+//
+// Env knobs:
+//   FAKE_MAKE_LOG   append a JSON line per invocation (the recorded argv + vars)
+//   FAKE_MAKE_FAIL  exit non-zero without writing result.json (failure path)
+//   FAKE_MAKE_SCORES  "<a>,<b>" scores to report (default "7,3")
+//   FAKE_MAKE_HANG  <path> write this process's pid to <path> then hang (never
+//                   write result.json) — used to test discarding a running match.
+const fs = require('fs')
+const path = require('path')
+
+const argv = process.argv.slice(2)
+const vars = {}
+const targets = []
+for (let i = 0; i < argv.length; i++) {
+  const a = argv[i]
+  if (a === '-C') { i++; continue } // -C <dir>
+  if (a.startsWith('-')) continue
+  const eq = a.indexOf('=')
+  if (eq > 0) vars[a.slice(0, eq)] = a.slice(eq + 1)
+  else targets.push(a)
+}
+
+if (process.env.FAKE_MAKE_LOG) {
+  fs.appendFileSync(process.env.FAKE_MAKE_LOG, JSON.stringify({ argv, vars }) + '\n')
+}
+
+if (!targets.includes('match')) process.exit(0) // other targets (reset/replay/...) are no-ops here
+
+console.log(`fake-make: match OUT=${vars.OUT}`)
+if (process.env.FAKE_MAKE_FAIL) {
+  console.error('fake-make: boom')
+  process.exit(2)
+}
+
+// Hang forever (until killed): record our pid so the test can assert the child
+// was actually reaped, then keep the event loop alive. SIGTERM (the signal
+// discard() sends to the process group) terminates us by default.
+if (process.env.FAKE_MAKE_HANG) {
+  fs.writeFileSync(process.env.FAKE_MAKE_HANG, String(process.pid))
+  const tick = () => setTimeout(tick, 1000)
+  tick()
+} else {
+
+const [a, b] = (process.env.FAKE_MAKE_SCORES || '7,3').split(',').map((n) => Number(n))
+const aName = vars.ANAME || 'A'
+const bName = vars.BNAME || 'B'
+fs.mkdirSync(vars.OUT, { recursive: true })
+fs.writeFileSync(path.join(vars.OUT, 'result.json'), JSON.stringify({
+  failCause: null,
+  players: { 0: { name: aName, index: 0 }, 1: { name: bName, index: 1 } },
+  scores: { 0: a, 1: b },
+  errors: {},
+  summaries: ['turn 1: ok', '', 'game over'],
+  winner: a > b ? aName : b > a ? bName : 'tie',
+}))
+fs.writeFileSync(path.join(vars.OUT, 'replay.json'), JSON.stringify({ agents: [{ index: 0 }, { index: 1 }] }))
+console.log('fake-make: wrote result.json + replay.json')
+}
