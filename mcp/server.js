@@ -488,9 +488,16 @@ async function runWithBudget(kind, limit, gameOpts) {
     )
   }
   const attempt = usedCount(kind) + 1
-  const replayPath = join(REPLAYS_DIR, `${kind}-${String(attempt).padStart(3, '0')}.json`)
+  const attemptTag = `${kind}-${String(attempt).padStart(3, '0')}`
+  const replayPath = join(REPLAYS_DIR, `${attemptTag}.json`)
   const res = await runGame({ ...gameOpts, replayPath })
   if (res.consumed) bumpCount(kind)
+  // Snapshot the solution.cs that produced this result, alongside its replay —
+  // only when the game actually launched, so a preflight failure (e.g. not
+  // compiled yet) doesn't leave a stale/misleading .cs behind.
+  if (res.consumed && existsSync(SOLUTION_CS)) {
+    copyFileSync(SOLUTION_CS, join(REPLAYS_DIR, `${attemptTag}.cs`))
+  }
   const body = `${res.text}\n\n${remainingText(kind, limit)}`
   return res.isError ? errText(body) : text(body)
 }

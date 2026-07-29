@@ -1,6 +1,6 @@
 # Wiki index
 
 - [overview.md](overview.md) — what llm-arena is, how harness/mcp/challenges connect.
-- [gotchas.md](gotchas.md) — submodule-copy plumbing, toolchain bootstrap, budget counters, backend RUNS grammar.
+- [gotchas.md](gotchas.md) — submodule-copy plumbing, toolchain bootstrap, budget counters, backend RUNS grammar, server.js has no run-name concept (replays/ is the hook point).
 - [harness-adapter.md](harness-adapter.md) — contract a non-claude backend/harness must satisfy: launch seam, transcript, archive/meta.json.
 - [web-server.md](web-server.md) — web/ control surface: run-one.sh single-source, isolated-copy resume, node --test discovery trap, cancel/replay/transcript decisions, active-run replays from the work copy.

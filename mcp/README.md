@@ -27,6 +27,13 @@ Every `test` and `submit` writes the full match to `replays/<kind>-<NNN>.json` (
 `GameResultDto` after the headless `simulate()` run — so any past game can be replayed
 visually. The `test`/`submit` response prints the path and the command to watch it.
 
+Each call also snapshots the exact `solution.cs` that was compiled and played to
+`replays/<kind>-<NNN>.cs` (e.g. `replays/test-001.cs`), the same attempt number as its
+`.json` — so a saved run's `replays/` directory always pairs a result with the source that
+produced it, even if `solution.cs` keeps changing across later attempts. The snapshot is
+only written when the game actually launched (not on preflight failures like "not compiled
+yet").
+
 To replay one in the web UI:
 
 ```sh
@@ -59,7 +66,8 @@ make list-runs             # list saved runs (model, backend, result, counters, 
   build output. (It lives outside `solution/` so the `.csproj` never tries to compile two `Main`s.)
 - Snapshots live in the **shared central store** `RUNS_DIR` (default `../harness/runs/`,
   the same place the parallel-run flow archives to). Each `runs/<name>/` captures `solution.cs`,
-  `replays/`, the stream logs, the counters, `.session-id` and `.backend` (if present), a human
+  `replays/` (including the per-attempt `.cs` snapshots described above), the stream logs, the
+  counters, `.session-id` and `.backend` (if present), a human
   `meta.txt`, and a machine-readable `meta.json` (both rendered from `../harness/write-meta.js`, so
   the two never drift; `meta.json` is the web-app/history contract).
   `restore` overwrites the working copies (including `.session-id`) and clears build output, so

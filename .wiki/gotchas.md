@@ -45,6 +45,20 @@ split on the first `:` fires **only when the leading segment is a known backend 
 non-default backend you must name it explicitly. The single parse point is the entry loop in
 `harness/run-parallel.sh`; the Makefile single-run path uses the separate `BACKEND=` var instead.
 
+## `server.js` has zero concept of `RUNS_DIR`/run name — only `replays/` is a safe hook point
+
+`mcp/server.js` always operates on fixed paths under its own directory (`solution/solution.cs`,
+`replays/`, `.counters.json`, ...) and never knows a "run name" or `RUNS_DIR` — that concept exists
+only in the outer Makefiles/shell scripts (`mcp/Makefile`'s `save`/`restore`, `harness/run-one.sh`'s
+`archive()`), which both separately decide a run's tag and copy `mcp`'s working files into
+`harness/runs/<tag>/` after the fact. Both of those archive paths already copy `replays/` wholesale.
+So when `runWithBudget` (the function shared by `toolTest`/`toolSubmit`) needed to also persist the
+exact `solution.cs` used for a given attempt, the fix was to drop a `replays/<kind>-NNN.cs` sibling
+next to the existing `replays/<kind>-NNN.json` — it rides along through both archive paths for free,
+with no new env var or run-name plumbing added to `server.js`. If a future change needs `server.js`
+to write somewhere run-scoped that isn't already archived, it will need a new mechanism (e.g. an env
+var analogous to `ARENA_CHALLENGE_DIR`) since none exists today.
+
 ## Run-state budget counters are gitignored but physically present
 
 `mcp/.counters.json` (`{"test": N, "submit": N}`) and each `harness/runs/<tag>/.counters.json`
