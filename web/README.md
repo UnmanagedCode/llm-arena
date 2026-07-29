@@ -90,8 +90,8 @@ test patterns). Durable gotchas: `../.wiki/web-server.md`.
 
 `PORT` (8930) · `RUNS_DIR` · `HARNESS_DIR` · `MCP_DIR` · `CHALLENGE_DIR` · `LOGS_DIR` ·
 `WORK_ROOT` · `RUN_ONE_CMD` · `MAKE` · `CLAUDE` · `OLLAMA_URL` (http://localhost:11434) ·
-`ARENA_REPLAY_PORT` (defaults to `PORT + 10000`, e.g. 18930; loopback only — proxied to
-clients through the app; derived per instance so a main and a worktree app don't collide) ·
+`ARENA_REPLAY_PORT` (loopback only — proxied to clients through the app; unset → replay.js
+allocates an ephemeral free port per start so instances never collide) ·
 `CLAUDE_MODELS_FILE` · `OLLAMA_MODELS_FILE`. Defaults resolve relative to the repo.
 
 ## Backends

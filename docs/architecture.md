@@ -35,13 +35,18 @@ re-implementing them:
 - **history.js** reads `runs/<tag>/meta.json` directly (the contract from
   `harness/summarize.js`); a missing/empty runs dir yields `[]`.
 - **replay.js** shells `make -C mcp replay` (classpath stays single-sourced in the Makefile),
-  keeping exactly one child; health-checks `/test.html` before returning. Before spawning it
-  rejects if the replay port is already bound by another process (an orphan from a crashed
-  prior session or a colliding sibling instance) so it never false-succeeds against a
-  stranger's server; the probe is child-aware and fast-fails if the child exits before serving.
-  The child is spawned detached so `stop()` can `kill(-pgid)` the whole make/java tree; the
-  flip side (surviving a Node restart) is handled by `shutdown.js`, which reaps it on
-  SIGTERM/SIGINT/exit. The replay port defaults to `PORT + 10000` (per-instance, no collision).
+  keeping exactly one child; health-checks `/test.html` (a 200, not just any response) before
+  returning. With no explicit `ARENA_REPLAY_PORT` it allocates an ephemeral free port itself
+  and passes that concrete port to `make replay PORT=<port>` — ReplayServer binds the port Node
+  chose, so no readback from the opaque Renderer is needed, and instances never collide on a
+  shared default (a fixed `PORT` offset would, given code-hub's wide web-port range). Before
+  spawning it rejects if the port is already bound by another process (orphan / collision) so it
+  never false-succeeds against a stranger's server; the child-aware probe is a fast-fail backstop
+  for toolchain/TOCTOU failures (it rejects if the child exits before serving, or if the port
+  answers but the child is already dead) — the deterministic defense is the pre-spawn port check
+  + ephemeral ports, not the probe. The child is spawned detached so `stop()` can `kill(-pgid)`
+  the whole make/java tree; the flip side (surviving a Node restart) is handled by `shutdown.js`,
+  which reaps it on SIGTERM/SIGINT/exit.
 - **match.js** shells `make -C mcp match` (same reason as replay), keeping an in-memory
   registry + log bus; see below.
 - **transcript rendering** is `harness/render-transcript.js` (`parseRecords`/`blocksToMarkdown`),

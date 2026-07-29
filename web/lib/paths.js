@@ -21,12 +21,13 @@ module.exports = function paths() {
     MAKE: process.env.MAKE || 'make',
     CLAUDE: process.env.CLAUDE || '',
     OLLAMA_URL: process.env.OLLAMA_URL || 'http://localhost:11434',
-    // Derive the loopback replay port from the app PORT (+10000) when not set, so a
-    // main-checkout app and a worktree app (distinct PORT per code-hub instance) get
-    // distinct replay ports and can't collide on a shared default. The +10000 offset
-    // lands the replay port (18930 for the default PORT 8930) clear of any sibling's
-    // web PORT; the mapping is injective. Explicit ARENA_REPLAY_PORT still overrides.
-    REPLAY_PORT: parseInt(process.env.ARENA_REPLAY_PORT || String(PORT + 10000), 10),
+    // The loopback replay port: an explicit ARENA_REPLAY_PORT override, or null when
+    // unset — in which case replay.js allocates an ephemeral free port itself (so
+    // distinct instances can't collide on a shared default, regardless of code-hub's
+    // web-port range). Not derived from PORT: code-hub assigns web PORTs across a wide
+    // range, so any fixed offset could land another instance's replay port on a
+    // sibling's web PORT. An OS-allocated ephemeral port avoids that entirely.
+    REPLAY_PORT: process.env.ARENA_REPLAY_PORT ? parseInt(process.env.ARENA_REPLAY_PORT, 10) : null,
     MODELS_FILE: process.env.CLAUDE_MODELS_FILE || path.join(__dirname, '..', 'data', 'claude-models.json'),
     OLLAMA_MODELS_FILE: process.env.OLLAMA_MODELS_FILE || path.join(__dirname, '..', 'data', 'ollama-models.json'),
     PORT,

@@ -8,39 +8,21 @@ afterEach(() => {
   clearEnv()
 })
 
-// The replay port must be isolated per instance so a main-checkout app and a
-// worktree app (distinct PORT per code-hub instance) can't collide on a shared
-// default. When ARENA_REPLAY_PORT is unset it derives from PORT + 10000.
+// The replay port is NOT derived from PORT (code-hub assigns web PORTs across a wide
+// range, so any fixed offset could land another instance's replay port on a sibling's
+// web PORT). Instead paths.js exposes only an explicit ARENA_REPLAY_PORT override, or
+// null when unset — replay.js then allocates an ephemeral free port itself.
 const paths = require('../lib/paths')
 
-test('replay port derives from PORT + 10000 when ARENA_REPLAY_PORT is unset', () => {
-  process.env.PORT = '8930'
-  assert.equal(paths().REPLAY_PORT, 18930)
-  process.env.PORT = '8931'
-  assert.equal(paths().REPLAY_PORT, 18931)
-})
-
-test('two instances with different PORT derive different replay ports (no collision)', () => {
-  process.env.PORT = '8930'
-  const a = paths().REPLAY_PORT
-  process.env.PORT = '8931'
-  const b = paths().REPLAY_PORT
-  assert.notEqual(a, b)
-  assert.equal(a, 18930)
-  assert.equal(b, 18931)
-})
-
-test('explicit ARENA_REPLAY_PORT overrides the derived default', () => {
-  process.env.PORT = '8930'
+test('REPLAY_PORT is the explicit ARENA_REPLAY_PORT override when set', () => {
   process.env.ARENA_REPLAY_PORT = '7777'
   assert.equal(paths().REPLAY_PORT, 7777)
 })
 
-test('the derived replay port stays clear of a sibling instance web PORT', () => {
-  // A second instance's web PORT (8931) must not equal the first instance's replay
-  // port (18930) — the +10000 offset keeps the replay range off the web range.
+test('REPLAY_PORT is null when ARENA_REPLAY_PORT is unset (replay.js allocates)', () => {
   process.env.PORT = '8930'
-  const replayPort = paths().REPLAY_PORT
-  process.env.PORT = '8931'
-  assert.notEqual(paths().PORT, replayPort)
+  assert.equal(paths().REPLAY_PORT, null)
+  // PORT does not drive it: any PORT yields null until ARENA_REPLAY_PORT is set.
+  process.env.PORT = '45439'
+  assert.equal(paths().REPLAY_PORT, null)
 })

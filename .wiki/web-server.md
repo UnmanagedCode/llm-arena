@@ -62,23 +62,33 @@ port as **argv[0]** (not a `PORT` env var); the Makefile's `PORT?=8888` is passe
 One replay server at a time (a new start stops the previous); it fails loudly if `mcp/bin` or the
 engine `target/` aren't built.
 
-The replay port defaults to **`PORT + 10000`** (e.g. 18930 when `PORT=8930`) when
-`ARENA_REPLAY_PORT` is unset — derived per instance so a main-checkout app and a worktree app
-(distinct `PORT` per code-hub instance) get distinct replay ports and can't collide on a shared
-default. Explicit `ARENA_REPLAY_PORT` still overrides.
+The replay port is an explicit **`ARENA_REPLAY_PORT`** override, or — when unset — a
+**fresh ephemeral free port that `replay.js` allocates itself** (Node binds `0`, reads the chosen
+port, closes, then passes that concrete port to `make replay PORT=<port>`). ReplayServer binds the
+port Node chose, so no readback from the (opaque, package-private) `Renderer` is needed — this is
+*not* the infeasible "have ReplayServer bind 0 and report its port" variant; Node pre-allocates
+and hands ReplayServer a concrete free port. A fresh port each start means instances can't collide
+on a shared default regardless of code-hub's web-port range (a fixed `PORT` offset would: code-hub
+assigns web PORTs across 30000–55000, so `PORT+10000` lands back inside that range). The tiny
+TOCTOU between the free-port close and ReplayServer's bind is backstopped to a clean 502 by the
+pre-spawn `portBound` check + the child-aware probe; a caller retry gets a fresh port.
 
 The child is spawned **detached** (its own process group) so `stop()` can `kill(-pgid)` the whole
 make/java tree. The flip side — a detached child surviving a Node restart and orphaning the
-replay port — is guarded two ways: `start()` **pre-checks the port before spawning** and rejects
-with `replay port <P> already in use by another process` if something is already bound there (an
-orphan from a crashed prior session or a colliding sibling), so it never false-succeeds against a
-stranger's server and serves its replay; and `lib/shutdown.js` (wired in `server.js` when run as
-main) reaps the replay + match children on `SIGTERM`/`SIGINT`/exit, so a code-hub restart leaves
-no orphan. The probe is child-aware: it fast-fails if the spawned child exits before serving
-(toolchain/bind failure) rather than waiting out the deadline. Detached stays — removing it would
-make `kill(-pgid)` signal the Node server's own group; the shutdown reap is the compensating
-mechanism. `match.js` uses the same detached+group-kill pattern (kill-on-discard) and is reaped
-by the same shutdown handler.
+replay port — is guarded two ways: `start()` **pre-checks the port before spawning** (`portBound`)
+and rejects with `replay port <P> already in use by another process` if something is already bound
+there (an orphan from a crashed prior session or a colliding sibling), so it never false-succeeds
+against a stranger's server and serves its replay; and `lib/shutdown.js` (wired in `server.js`
+when run as main) reaps the replay + match children on `SIGTERM`/`SIGINT`/exit, so a code-hub
+restart leaves no orphan. The **deterministic** defense is this pre-spawn port check + ephemeral
+ports. The child-aware `probe` (only a `200` on `/test.html` counts as serving; it fast-fails if
+the child exits before serving, and rejects if the port answers but our child is already dead) is
+a **fast-fail backstop for toolchain/TOCTOU failures, not a complete guarantee** against the
+simultaneous-bind race — a child that loses the bind race reads as alive until its `exit` event
+fires, a hole the pre-spawn check + ephemeral ports close rather than the probe. Detached stays —
+removing it would make `kill(-pgid)` signal the Node server's own group; the shutdown reap is the
+compensating mechanism. `match.js` uses the same detached+group-kill pattern (kill-on-discard) and
+is reaped by the same shutdown handler.
 
 The viewer is reached through a **reverse proxy** (`routes/replay-proxy.js`, mounted first in
 `server.js`), not the direct `http://localhost:<REPLAY_PORT>/test.html` `url`. The direct `url`
