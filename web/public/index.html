@@ -161,12 +161,22 @@
       <h2>Head-to-head match</h2>
       <form id="match-form" class="card">
         <div class="row">
-          <label>Bot A
-            <select id="match-a" required></select>
-          </label>
-          <label>Bot B
-            <select id="match-b" required></select>
-          </label>
+          <div class="match-side">
+            <label>Bot A
+              <select id="match-a" required></select>
+            </label>
+            <label>Version
+              <select id="match-a-version" required></select>
+            </label>
+          </div>
+          <div class="match-side">
+            <label>Bot B
+              <select id="match-b" required></select>
+            </label>
+            <label>Version
+              <select id="match-b-version" required></select>
+            </label>
+          </div>
           <label>Seed (optional)
             <input id="match-seed" type="number" step="1" placeholder="engine picks" />
           </label>

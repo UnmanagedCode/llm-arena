@@ -15,8 +15,8 @@ router.get('/', (req, res, next) => {
 
 router.post('/', (req, res, next) => {
   try {
-    const { a, b, seed } = req.body || {}
-    res.status(201).json(match.start({ a, b, seed }))
+    const { a, b, aVersion, bVersion, seed } = req.body || {}
+    res.status(201).json(match.start({ a, b, aVersion, bVersion, seed }))
   } catch (e) { next(e) }
 })
 
