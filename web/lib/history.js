@@ -31,6 +31,53 @@ function replayDirFor(tag) {
   return activeRec(tag) ? path.join(workDir(tag), 'replays') : path.join(runDir(tag), 'replays')
 }
 
+const SNAPSHOT_ID = /^(test|submit)-(\d{3,})$/
+
+// Test/submit source snapshots are independently numbered, so callers must treat
+// their kind + ordinal as one opaque id rather than inferring cross-kind order.
+function parseSolutionSnapshot(id) {
+  const m = SNAPSHOT_ID.exec(String(id || ''))
+  if (!m) throw new HttpError(400, `invalid solution snapshot '${id}'`)
+  return {
+    id: `${m[1]}-${m[2]}`, kind: m[1], attempt: Number(m[2]),
+    label: `${m[1] === 'submit' ? 'Submit' : 'Test'} #${m[2]}`,
+  }
+}
+
+// A source snapshot remains selectable even if its replay JSON is absent: a
+// consumed game can fail while writing/parsing its replay after its .cs snapshot
+// has been saved. The source file is the artifact Match needs to materialise.
+function listSolutionSnapshots(tag) {
+  safeTag(tag)
+  let names
+  try { names = fs.readdirSync(replayDirFor(tag)) } catch { return [] }
+  const snapshots = []
+  for (const name of names) {
+    if (!name.endsWith('.cs')) continue
+    let parsed
+    try { parsed = parseSolutionSnapshot(name.slice(0, -3)) } catch { continue }
+    const p = path.join(replayDirFor(tag), name)
+    try {
+      if (!fs.statSync(p).isFile()) continue
+    } catch { continue }
+    snapshots.push(parsed)
+  }
+  const kindOrder = { submit: 0, test: 1 }
+  return snapshots.sort((a, b) => kindOrder[a.kind] - kindOrder[b.kind] || b.attempt - a.attempt)
+}
+
+function solutionSnapshotPath(tag, id) {
+  safeTag(tag)
+  const snapshot = parseSolutionSnapshot(id)
+  const p = path.join(replayDirFor(tag), `${snapshot.id}.cs`)
+  try {
+    if (!fs.statSync(p).isFile()) throw new Error('not a file')
+  } catch {
+    throw new HttpError(404, `no solution snapshot '${snapshot.id}' in run '${tag}'`)
+  }
+  return p
+}
+
 // Minimal synthesized entry for an active run (no meta.json yet): enough for the
 // History list row + detail. finished mirrors startedAt for sort stability, but the
 // SPA renders the finished column as "running" for active rows (a run isn't done).
@@ -155,4 +202,8 @@ function remove(tag) {
   return { tag, deleted: true }
 }
 
-module.exports = { list, get, readMeta, listReplays, replayPath, solutionPath, readSolution, transcriptBlocks, remove, safeTag }
+module.exports = {
+  list, get, readMeta, listReplays, replayPath, solutionPath, readSolution,
+  listSolutionSnapshots, solutionSnapshotPath, parseSolutionSnapshot,
+  transcriptBlocks, remove, safeTag,
+}

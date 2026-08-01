@@ -4,7 +4,10 @@ const fs = require('fs')
 const path = require('path')
 const { tmp, clearEnv, seedRun } = require('../testkit/helpers')
 
-afterEach(clearEnv)
+afterEach(() => {
+  require('../lib/runs').reset()
+  clearEnv()
+})
 
 function useRuns(root) {
   const runsDir = path.join(root, 'runs')
@@ -60,6 +63,42 @@ test('solution/transcript/replayPath and delete', () => {
   history.remove('r')
   assert.ok(!fs.existsSync(path.join(runsDir, 'r')))
   assert.throws(() => history.remove('r'), /no archived run/)
+})
+
+test('solution snapshots list strict source artifacts by kind and resolve active bytes', () => {
+  const root = tmp()
+  const runsDir = useRuns(root)
+  const snapshots = {
+    'submit-002.cs': 'class SubmitTwo {}',
+    'submit-010.cs': 'class SubmitTen {}',
+    'test-002.cs': 'class TestTwo {}',
+    'test-001.cs': 'class TestOne {}',
+    'test-003.json': '{}', // a replay alone is not a source snapshot
+    'submit-1.cs': 'wrong naming shape',
+    'submit-002.txt': 'wrong extension',
+    'notes.cs': 'unrelated source',
+  }
+  seedRun(runsDir, 'arch', {}, { replays: snapshots })
+  const history = require('../lib/history')
+
+  assert.deepEqual(history.listSolutionSnapshots('arch').map(({ id, kind, attempt, label }) => ({ id, kind, attempt, label })), [
+    { id: 'submit-010', kind: 'submit', attempt: 10, label: 'Submit #010' },
+    { id: 'submit-002', kind: 'submit', attempt: 2, label: 'Submit #002' },
+    { id: 'test-002', kind: 'test', attempt: 2, label: 'Test #002' },
+    { id: 'test-001', kind: 'test', attempt: 1, label: 'Test #001' },
+  ])
+  assert.equal(fs.readFileSync(history.solutionSnapshotPath('arch', 'submit-002'), 'utf8'), 'class SubmitTwo {}')
+  assert.throws(() => history.solutionSnapshotPath('arch', 'submit-002.cs'), /invalid solution snapshot/)
+  assert.throws(() => history.solutionSnapshotPath('arch', '../submit-002'), /invalid solution snapshot/)
+  assert.throws(() => history.solutionSnapshotPath('arch', 'test-003'), /no solution snapshot/)
+
+  const workRoot = path.join(root, 'work')
+  process.env.WORK_ROOT = workRoot
+  fs.mkdirSync(path.join(workRoot, 'arch', 'replays'), { recursive: true })
+  fs.writeFileSync(path.join(workRoot, 'arch', 'replays', 'test-001.cs'), 'class LiveTest {}')
+  require('../lib/runs').register({ tag: 'arch', startedAt: '2026-08-01T00:00:00Z' })
+  assert.deepEqual(history.listSolutionSnapshots('arch').map((s) => s.id), ['test-001'])
+  assert.equal(fs.readFileSync(history.solutionSnapshotPath('arch', 'test-001'), 'utf8'), 'class LiveTest {}')
 })
 
 test('rejects unsafe tags', () => {
