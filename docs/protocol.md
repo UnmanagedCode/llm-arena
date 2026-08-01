@@ -48,8 +48,8 @@ active and archived (reused tag) is listed once, as the active row. `tag` must m
 ### Matches (head-to-head)
 | Method + path | Body | Result |
 |---|---|---|
-| `GET /api/matches/sides` | — | `[{value,kind,label}]` — everything playable right now |
-| `POST /api/matches` | `{a,b,seed?}` | `201 <match>` starts a match |
+| `GET /api/matches/sides` | — | `[{value,kind,label,versions}]` — everything playable right now; a run's `versions` is `[{id,kind,attempt,label}]` |
+| `POST /api/matches` | `{a,b,aVersion?,bVersion?,seed?}` | `201 <match>` starts a match |
 | `GET /api/matches` | — | `[<match>]`, newest first |
 | `GET /api/matches/:id` | — | `<match>` |
 | `GET /api/matches/:id/stream` | — | **SSE**; events below |
@@ -57,11 +57,16 @@ active and archived (reused tag) is listed once, as the active row. `tag` must m
 
 A **side** (`a`/`b`) is a flat string: `"boss"` (command from `mcp/opponents/opponents.json`),
 `"baseline"` (`mcp/baseline/solution.cs`), or `"run:<tag>"` (that run's `solution.cs` — work copy
-while it runs, archive after). `seed` must be an integer if present. Errors: `400` invalid
-side/seed/match id, `404` unknown run or a run with no `solution.cs`, `422` no baseline/boss
-configured.
+while it runs, archive after). `aVersion` and `bVersion` are independent: omitted/empty/`"latest"`
+uses that current source exactly as before; a run may instead select its advertised strict
+`"test-NNN"` or `"submit-NNN"` source snapshot. Snapshot ids never contain a path or extension.
+Built-ins accept only Latest. The source snapshot is copied to the match scratch before compilation;
+it identifies the source bytes used by this Match, not a claim about the DLL that originally played
+that test/submit attempt. `seed` must be an integer if present. Errors: `400` invalid side/version/
+seed/match id (including a snapshot on a built-in), `404` unknown run or unavailable current/snapshot
+source, `422` no baseline/boss configured.
 
-`<match>` = `{id, a:{value,kind,label}, b:{…}, seed, status:"running"|"done"|"failed",
+`<match>` = `{id, a:{value,kind,label,version,versionLabel}, b:{…}, seed, status:"running"|"done"|"failed",
 startedAt, finished, winner, scores:{a,b}, failCause, summaries[], hasReplay, error}`.
 Matches are **in-memory only** (last 20, dropped on restart — `GET /api/matches/:id` then 404s);
 they are reproducible from `seed` + the two sides.
