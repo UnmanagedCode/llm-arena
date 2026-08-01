@@ -24,7 +24,7 @@ Start it with `make web` (default http://localhost:8930). Tabs:
   **Latest solution.cs** (the in-progress work-copy source for a live run or final archived source),
   replay list, and each launched replay's sibling source snapshot directly below its viewer. The
   snapshot is the `replays/<attempt>.cs` captured for that replay and may differ from Latest
-  solution.cs; older/partial archives without it show an explicit unavailable state, never a
+  solution.cs; any replay without its snapshot shows an explicit unavailable state, never a
   misleading fallback. For a live run the detail lists its replays so far and the streaming
   transcript lives in the Live tab.
 - **Run management** (from a run's detail) — **Resume** (continues the session in a fresh

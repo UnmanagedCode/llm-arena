@@ -1,18 +1,29 @@
 const { test } = require('node:test')
 const assert = require('node:assert')
-const { createLatest } = require('../public/async-token')
+const { createLatest, createHistoryDetailState } = require('../public/async-token')
 
-test('latest async token rejects stale detail and replay selections', () => {
-  const detail = createLatest()
-  const replay = createLatest()
-  const firstDetail = detail.next()
-  const firstReplay = replay.next()
+test('latest async token rejects stale selections', () => {
+  const selection = createLatest()
+  const first = selection.next()
+  const second = selection.next()
 
-  const secondDetail = detail.next()
-  const secondReplay = replay.next()
+  assert.equal(selection.isCurrent(first), false)
+  assert.equal(selection.isCurrent(second), true)
+})
 
-  assert.equal(detail.isCurrent(firstDetail), false)
-  assert.equal(replay.isCurrent(firstReplay), false)
-  assert.equal(detail.isCurrent(secondDetail), true)
-  assert.equal(replay.isCurrent(secondReplay), true)
+test('replay launch does not invalidate in-flight detail loading', () => {
+  const state = createHistoryDetailState()
+  const detail = state.beginDetail()
+
+  // Replay rows are rendered before transcript/latest-source requests resolve.
+  const replay = state.beginReplay()
+  assert.equal(replay.detailToken, detail.detailToken)
+  assert.equal(state.isDetailCurrent(detail.detailToken), true)
+  assert.equal(state.isReplayCurrent(detail.replayToken), false)
+  assert.equal(state.isReplayCurrent(replay.replayToken), true)
+
+  // Opening another run invalidates both the old detail load and its viewer.
+  state.beginDetail()
+  assert.equal(state.isDetailCurrent(detail.detailToken), false)
+  assert.equal(state.isReplayCurrent(replay.replayToken), false)
 })

@@ -113,6 +113,7 @@ test('replay source resolves to work copy for active runs and archive after comp
   })
   seedWorkReplay(workRoot, 'live1', 'test-001.json')
   seedWorkReplay(workRoot, 'live1', 'test-001.cs', 'class LiveSnapshot {}')
+  seedWorkReplay(workRoot, 'live1', 'submit-001.json')
   seedWorkReplay(workRoot, 'gone1', 'test-001.json')
   seedWorkReplay(workRoot, 'gone1', 'test-001.cs', 'class StaleWorkSnapshot {}')
   const runs = require('../lib/runs')
@@ -121,6 +122,7 @@ test('replay source resolves to work copy for active runs and archive after comp
 
   const history = require('../lib/history')
   assert.equal(history.readReplaySource('live1', 'test-001.json'), 'class LiveSnapshot {}')
+  assert.throws(() => history.readReplaySource('live1', 'submit-001.json'), /no source snapshot/)
   assert.equal(history.readReplaySource('gone1', 'test-001.json'), 'class ArchivedSnapshot {}')
 })
 
