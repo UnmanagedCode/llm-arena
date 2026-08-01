@@ -142,7 +142,7 @@
           <div class="card grow">
             <nav class="subtabs">
               <button data-sub="transcript" class="active">Transcript</button>
-              <button data-sub="solution">solution.cs</button>
+              <button data-sub="solution">Latest solution.cs</button>
               <button data-sub="replay">Replay viewer</button>
             </nav>
             <div id="sub-transcript" class="subtab active"><div id="detail-transcript" class="transcript"></div></div>
@@ -150,6 +150,11 @@
             <div id="sub-replay" class="subtab">
               <p id="replay-hint" class="msg">Pick a replay on the left to launch the viewer.</p>
               <iframe id="replay-frame" hidden></iframe>
+              <section id="replay-source" hidden aria-live="polite">
+                <h4 id="replay-source-title">Source snapshot</h4>
+                <p id="replay-source-note" class="msg"></p>
+                <pre id="replay-source-code" class="code"></pre>
+              </section>
             </div>
           </div>
         </div>
@@ -237,6 +242,7 @@
     </section>
   </main>
 
+  <script src="/async-token.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -42,6 +42,7 @@ function seedFixtures() {
     fs.writeFileSync(path.join(d, 'replays', 'test-001.json'), JSON.stringify({ agents: [{ index: 0 }, { index: 1 }] }))
   }
   mk('opus-demo', { tag: 'opus-demo', model: 'claude-opus-4-8', backend: 'claude', result: 'success', num_turns: 24, cost_usd: 2.41, duration_s: 143, finished: '2026-07-16T18:20:00Z', tools: { read: 6, compile: 3, test: 4 }, tests: { count: 4, scores: ['Solution: 8, boss: 3'], last: 'Solution: 8, boss: 3' }, submits: { count: 1, scores: ['Solution: 9, boss: 2'], last: 'Solution: 9, boss: 2' }, counters: { test: 4, submit: 1 }, session_id: 'sess-demo' })
+  fs.writeFileSync(path.join(runsDir, 'opus-demo', 'replays', 'test-001.cs'), 'using System;\nclass Player {\n  static void Main() {\n    // source captured for test-001\n    Console.WriteLine("UP");\n  }\n}\n')
   mk('qwen-run', { tag: 'qwen-run', model: 'qwen3:8b', backend: 'ollama', result: 'error_max_budget', num_turns: 11, cost_usd: null, duration_s: 88, finished: '2026-07-15T09:05:00Z', tools: { read: 3, compile: 2 }, tests: { count: 0, scores: [], last: null }, submits: { count: 0, scores: [], last: null }, counters: null, session_id: null })
   return runsDir
 }
@@ -91,9 +92,19 @@ async function main() {
       await page.waitForTimeout(200)
       if (await page.$('#detail-replays li')) {
         await page.click('#detail-replays li')
-        await page.waitForTimeout(400)
+        await page.waitForSelector('#replay-source:not([hidden])')
       }
       await shot('05-detail-replay')
+
+      // The second fixture has replay JSON but no paired source sidecar.
+      await page.click('#back-to-history')
+      await page.waitForSelector('#history-table tbody tr')
+      await page.click('#history-table tbody tr:nth-child(2)')
+      await page.waitForSelector('#history-detail-view:not([hidden])')
+      await page.click('.subtabs button[data-sub="replay"]')
+      await page.click('#detail-replays li')
+      await page.waitForSelector('#replay-source:not([hidden])')
+      await shot('05b-detail-replay-missing-source')
 
       // Match: drive the golden path (pick two sides → play → result), not a
       // static shot of an empty picker.

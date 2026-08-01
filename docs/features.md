@@ -21,8 +21,12 @@ Start it with `make web` (default http://localhost:8930). Tabs:
 - **History** — every run: **actively-running runs appear on top** (a `running` badge, no
   result/cost yet) followed by archived runs (`harness/runs/*/meta.json`): tag, backend, model,
   result, turns, cost, test/submit scores, finished time. Detail: full meta, rendered transcript,
-  `solution.cs`, replay list. For a live run the detail lists its replays so far and the
-  in-progress `solution.cs`; the streaming transcript lives in the Live tab.
+  **Latest solution.cs** (the in-progress work-copy source for a live run or final archived source),
+  replay list, and each launched replay's sibling source snapshot directly below its viewer. The
+  snapshot is the `replays/<attempt>.cs` captured for that replay and may differ from Latest
+  solution.cs; older/partial archives without it show an explicit unavailable state, never a
+  misleading fallback. For a live run the detail lists its replays so far and the streaming
+  transcript lives in the Live tab.
 - **Run management** (from a run's detail) — **Resume** (continues the session in a fresh
   isolated copy), **Promote** (restore the archive into the shared `mcp/` working tree),
   **Delete** (with confirmation). Working-tree **Reset** lives on Build/Status.

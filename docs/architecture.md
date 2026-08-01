@@ -33,7 +33,9 @@ re-implementing them:
   `kill(-pgid)`. An in-memory registry tracks `running|done|cancelled|failed` and emits
   status/log events on a bus; `stream.js` tails the transcript and parses blocks.
 - **history.js** reads `runs/<tag>/meta.json` directly (the contract from
-  `harness/summarize.js`); a missing/empty runs dir yields `[]`.
+  `harness/summarize.js`); a missing/empty runs dir yields `[]`. Its replay-source lookup derives
+  `<attempt>.cs` only from an existing validated `<attempt>.json`, resolving both through the live
+  work copy or archive together; a missing sidecar is unavailable, not a fallback to latest source.
 - **replay.js** shells `make -C mcp replay` (classpath stays single-sourced in the Makefile),
   keeping exactly one child; health-checks `/test.html` (a 200, not just any response) before
   returning. With no explicit `ARENA_REPLAY_PORT` it allocates an ephemeral free port itself

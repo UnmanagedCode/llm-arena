@@ -30,7 +30,10 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
 - **Live** — active runs stream their transcript (assistant text, tool calls, tool results,
   game scores) as they happen; **Cancel** kills the run cleanly (partial archive).
 - **History** — every archived run from `harness/runs/*/meta.json`. Detail view: full meta,
-  rendered transcript, `solution.cs`, replays, and **Resume / Promote / Delete**.
+  rendered transcript, **Latest solution.cs** (the live work-copy source or archived final source),
+  replays, and **Resume / Promote / Delete**. A launched replay shows its paired
+  `replays/<attempt>.cs` snapshot directly below the viewer; an absent sidecar is explicit and
+  never replaced with Latest solution.cs.
 - **Match** — play two bots **head-to-head** in one real game. Each side is picked independently:
   any run with a `solution.cs` (archived, or still running — resolved from its work copy), the
   pristine `baseline`, or the built-in `boss` from `mcp/opponents/opponents.json`. Optional
@@ -64,7 +67,7 @@ source of truth for isolation, archiving, and meta.
 | `lib/paths.js` | Env-overridable path/config resolution (the test injection seam). |
 | `lib/runs.js` | Start (spawn `harness/run-one.sh` detached) / cancel (process-group kill) / registry. |
 | `lib/stream.js` | Tail a transcript `.jsonl`, emit parsed blocks (reuses `harness/render-transcript.js`). |
-| `lib/history.js` | Read `runs/<tag>/meta.json` (the contract — never re-parsed), solution, replays, delete. |
+| `lib/history.js` | Read `runs/<tag>/meta.json` (the contract — never re-parsed), latest solution, replay JSONs and their paired source snapshots, delete. |
 | `lib/replay.js` | Replay-server lifecycle via `make -C mcp replay` (one at a time, launches serialized); `routes/replay-proxy.js` reverse-proxies it through the app (loopback only, for LAN/code-hub). |
 | `lib/free-port.js` | Allocate an ephemeral free loopback port (shared by `replay.js` and the test fixtures). |
 | `lib/match.js` | Head-to-head matches: resolve the two sides, run `make -C mcp match` in a temp dir, keep the result in memory (ephemeral). |

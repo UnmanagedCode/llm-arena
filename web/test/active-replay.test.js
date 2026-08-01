@@ -105,6 +105,25 @@ test('listReplays/replayPath resolve to work copy for active, archive for inacti
   assert.throws(() => history.replayPath('live1', 'nope.json'), /no replay/)
 })
 
+test('replay source resolves to work copy for active runs and archive after completion', () => {
+  const root = tmp()
+  const { runsDir, workRoot } = useDirs(root)
+  seedRun(runsDir, 'gone1', {}, {
+    replays: { 'test-001.json': '{}', 'test-001.cs': 'class ArchivedSnapshot {}' },
+  })
+  seedWorkReplay(workRoot, 'live1', 'test-001.json')
+  seedWorkReplay(workRoot, 'live1', 'test-001.cs', 'class LiveSnapshot {}')
+  seedWorkReplay(workRoot, 'gone1', 'test-001.json')
+  seedWorkReplay(workRoot, 'gone1', 'test-001.cs', 'class StaleWorkSnapshot {}')
+  const runs = require('../lib/runs')
+  runs.register({ tag: 'live1', startedAt: '2026-07-20T09:00:00Z' })
+  runs.register({ tag: 'gone1', status: 'done', startedAt: '2026-07-20T09:00:00Z' })
+
+  const history = require('../lib/history')
+  assert.equal(history.readReplaySource('live1', 'test-001.json'), 'class LiveSnapshot {}')
+  assert.equal(history.readReplaySource('gone1', 'test-001.json'), 'class ArchivedSnapshot {}')
+})
+
 test('readSolution for an active run reads the work copy', () => {
   const root = tmp()
   const { workRoot } = useDirs(root)

@@ -37,6 +37,7 @@ Transcript block shapes (from `harness/render-transcript.js`): `session-start`, 
 | `GET /api/history/:tag/transcript` | `[<block>]` (archived only — 404 for a live run) |
 | `GET /api/history/:tag/solution` | `text/plain` solution.cs (work copy for a live run, archive otherwise) |
 | `GET /api/history/:tag/replays` | `["test-001.json",...]` (work copy for a live run, archive otherwise) |
+| `GET /api/history/:tag/replays/:file/source` | `text/plain` sibling `<file stem>.cs` snapshot for an existing replay JSON (404 when no snapshot was archived; never falls back to the run-level solution) |
 | `DELETE /api/history/:tag` | `{tag,deleted:true}` |
 
 `meta` is the object at [.wiki/harness-adapter.md](../.wiki/harness-adapter.md) — read from
