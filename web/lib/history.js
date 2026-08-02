@@ -169,6 +169,20 @@ function replayPath(tag, file) {
   return p
 }
 
+// A replay snapshot is the .cs sibling of an existing, validated replay JSON.
+// It is intentionally distinct from solutionPath(): the latter is the latest
+// source for the run and may not be the code that produced this replay.
+function replaySourcePath(tag, file) {
+  const replay = replayPath(tag, file)
+  const source = `${replay.slice(0, -'.json'.length)}.cs`
+  if (!fs.existsSync(source)) throw new HttpError(404, `no source snapshot for replay '${file}' in run '${tag}'`)
+  return source
+}
+
+function readReplaySource(tag, file) {
+  return fs.readFileSync(replaySourcePath(tag, file), 'utf8')
+}
+
 // Where a run's bot source lives: the isolated work copy while it runs, the
 // archive once it has exited. Existence is NOT checked (callers that only need
 // to know "does this run have a bot?" can fs.existsSync it without a full read).
@@ -203,7 +217,8 @@ function remove(tag) {
 }
 
 module.exports = {
-  list, get, readMeta, listReplays, replayPath, solutionPath, readSolution,
+  list, get, readMeta, listReplays, replayPath, replaySourcePath, readReplaySource,
+  solutionPath, readSolution,
   listSolutionSnapshots, solutionSnapshotPath, parseSolutionSnapshot,
   transcriptBlocks, remove, safeTag,
 }

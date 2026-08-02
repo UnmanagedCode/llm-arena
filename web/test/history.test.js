@@ -1,8 +1,10 @@
 const { test, afterEach } = require('node:test')
 const assert = require('node:assert')
+const http = require('http')
 const fs = require('fs')
 const path = require('path')
 const { tmp, clearEnv, seedRun } = require('../testkit/helpers')
+const { createApp } = require('../server')
 
 afterEach(() => {
   require('../lib/runs').reset()
@@ -13,6 +15,26 @@ function useRuns(root) {
   const runsDir = path.join(root, 'runs')
   process.env.RUNS_DIR = runsDir
   return runsDir
+}
+
+function get(url) {
+  return new Promise((resolve, reject) => {
+    http.get(url, (res) => {
+      let body = ''
+      res.on('data', (chunk) => { body += chunk })
+      res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body }))
+    }).on('error', reject)
+  })
+}
+
+async function withApp(fn) {
+  const server = createApp().listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.on('listening', resolve))
+  try {
+    await fn(`http://127.0.0.1:${server.address().port}`)
+  } finally {
+    await new Promise((resolve) => server.close(resolve))
+  }
 }
 
 test('list() is [] for a missing or empty runs dir', () => {
@@ -44,20 +66,26 @@ test('list()/get() read meta.json and sort newest-first', () => {
   assert.deepEqual(d.replays, ['submit-001.json', 'test-001.json'])
 })
 
-test('solution/transcript/replayPath and delete', () => {
+test('solution, replay source, transcript, replayPath and delete', () => {
   const root = tmp()
   const runsDir = useRuns(root)
   const jsonl = JSON.stringify({ type: 'system', subtype: 'init', model: 'opus', session_id: 's' }) + '\n' +
     JSON.stringify({ type: 'result', subtype: 'success', num_turns: 2 }) + '\n'
-  seedRun(runsDir, 'r', {}, { solution: 'class R{}', transcript: jsonl, replays: { 'test-001.json': '{}' } })
+  seedRun(runsDir, 'r', {}, {
+    solution: 'class Latest {}', transcript: jsonl,
+    replays: { 'test-001.json': '{}', 'test-001.cs': 'class Snapshot {}' },
+  })
   const history = require('../lib/history')
 
-  assert.equal(history.readSolution('r'), 'class R{}')
+  assert.equal(history.readSolution('r'), 'class Latest {}')
+  assert.equal(history.readReplaySource('r', 'test-001.json'), 'class Snapshot {}')
   const blocks = history.transcriptBlocks('r')
   assert.equal(blocks[0].type, 'session-start')
   assert.ok(history.replayPath('r', 'test-001.json').endsWith('replays/test-001.json'))
+  assert.deepEqual(history.listReplays('r'), ['test-001.json'])
 
   assert.throws(() => history.replayPath('r', '../../etc/passwd'), /invalid replay/)
+  assert.throws(() => history.readReplaySource('r', 'test-001.cs'), /invalid replay/)
   assert.throws(() => history.get('missing'), /no archived run/)
 
   history.remove('r')
@@ -99,6 +127,32 @@ test('solution snapshots list strict source artifacts by kind and resolve active
   require('../lib/runs').register({ tag: 'arch', startedAt: '2026-08-01T00:00:00Z' })
   assert.deepEqual(history.listSolutionSnapshots('arch').map((s) => s.id), ['test-001'])
   assert.equal(fs.readFileSync(history.solutionSnapshotPath('arch', 'test-001'), 'utf8'), 'class LiveTest {}')
+})
+
+test('replay source endpoint distinguishes an absent snapshot from latest solution', async () => {
+  const root = tmp()
+  const runsDir = useRuns(root)
+  seedRun(runsDir, 'r', {}, {
+    solution: 'class Latest {}',
+    replays: { 'test-001.json': '{}', 'submit-001.json': '{}', 'submit-001.cs': 'class SubmittedSnapshot {}' },
+  })
+  await withApp(async (base) => {
+    const source = await get(`${base}/api/history/r/replays/submit-001.json/source`)
+    assert.equal(source.status, 200)
+    assert.match(source.headers['content-type'], /^text\/plain/)
+    assert.equal(source.body, 'class SubmittedSnapshot {}')
+
+    const missing = await get(`${base}/api/history/r/replays/test-001.json/source`)
+    assert.equal(missing.status, 404)
+    assert.match(missing.body, /no source snapshot/)
+
+    const latest = await get(`${base}/api/history/r/solution`)
+    assert.equal(latest.status, 200)
+    assert.equal(latest.body, 'class Latest {}')
+
+    const invalid = await get(`${base}/api/history/r/replays/test-001.cs/source`)
+    assert.equal(invalid.status, 400)
+  })
 })
 
 test('rejects unsafe tags', () => {

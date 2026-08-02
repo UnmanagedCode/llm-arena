@@ -219,7 +219,10 @@ list (synthesized rows, `status:"running"`/`active:true`); a reused tag that is 
 archived is shown once (active wins). The live transcript is the Live tab's SSE stream over
 `LOGS_DIR/web-<ts>-<tag>.jsonl` (not a file in the work copy), so an active detail returns
 `hasTranscript:false` and the SPA hints to the Live tab; `solution/solution.cs` is a stable file
-in the work copy, so the detail's solution panel works for active runs.
+in the work copy, so the detail's latest-solution panel works for active runs. A replay-bound
+source lookup uses the same active/archive replay directory and derives `<attempt>.cs` from a
+validated `<attempt>.json`; missing sidecars stay unavailable rather than falling back to the
+latest solution.
 
 `runs.js`'s `runs` Map is module-private and only `start()` (which spawns) wrote it, so a
 test-only seam exists: `runs.register(opts)` injects a synthetic `status:"running"` record

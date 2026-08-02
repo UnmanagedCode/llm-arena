@@ -34,6 +34,7 @@ $$('#tabs button').forEach((b) => b.addEventListener('click', () => showTab(b.da
 function showTab(name) {
   $$('#tabs button').forEach((b) => b.classList.toggle('active', b.dataset.tab === name))
   $$('.tab').forEach((t) => t.classList.toggle('active', t.id === `tab-${name}`))
+  if (name !== 'history') invalidateHistoryDetail()
   if (name === 'history') loadHistory()
   if (name === 'build') loadStatus()
   if (name === 'live') loadActive()
@@ -267,17 +268,72 @@ async function loadHistory() {
     <td>${r.status === 'running' ? '<span class="badge running">running</span>' : esc((r.finished || '').replace('T', ' ').replace('Z', ''))}</td></tr>`).join('')
   $$('#history-table tbody tr').forEach((tr) => tr.addEventListener('click', () => showDetail(tr.dataset.tag)))
 }
-function showHistoryList() { $('#history-list-view').hidden = false; $('#history-detail-view').hidden = true }
+function showHistoryList() {
+  invalidateHistoryDetail()
+  $('#history-list-view').hidden = false
+  $('#history-detail-view').hidden = true
+}
 $('#back-to-history').addEventListener('click', loadHistory)
-$$('.subtabs button').forEach((b) => b.addEventListener('click', () => {
-  $$('.subtabs button').forEach((x) => x.classList.toggle('active', x === b))
-  $$('.subtab').forEach((s) => s.classList.toggle('active', s.id === `sub-${b.dataset.sub}`))
-}))
+function showSubtab(name) {
+  $$('.subtabs button').forEach((x) => x.classList.toggle('active', x.dataset.sub === name))
+  $$('.subtab').forEach((s) => s.classList.toggle('active', s.id === `sub-${name}`))
+}
+$$('.subtabs button').forEach((b) => b.addEventListener('click', () => showSubtab(b.dataset.sub)))
 
 let detailTag = null
+const historyDetailState = asyncToken.createHistoryDetailState()
+function invalidateHistoryDetail() { historyDetailState.invalidate() }
+function replaySourceName(file) { return `${file.slice(0, -'.json'.length)}.cs` }
+function resetReplaySource() {
+  $('#replay-source').hidden = true
+  $('#replay-source-title').textContent = 'Source snapshot'
+  $('#replay-source-note').textContent = ''
+  $('#replay-source-note').className = 'msg'
+  $('#replay-source-code').textContent = ''
+  $('#replay-source-code').hidden = false
+}
+function showReplaySource(file, state) {
+  $('#replay-source').hidden = false
+  $('#replay-source-title').textContent = `Source snapshot — ${replaySourceName(file)}`
+  const note = $('#replay-source-note')
+  const code = $('#replay-source-code')
+  if (state.kind === 'present') {
+    note.textContent = `Captured when ${file} ran; it may differ from Latest solution.cs.`
+    note.className = 'msg'
+    code.textContent = state.text
+    code.hidden = false
+  } else {
+    note.textContent = state.message
+    note.className = `msg${state.kind === 'error' ? ' err' : ''}`
+    code.textContent = ''
+    code.hidden = true
+  }
+}
+
+function clearDetail(tag) {
+  $('#history-list-view').hidden = true
+  $('#history-detail-view').hidden = false
+  $('#detail-tag').textContent = tag
+  $('#detail-meta').textContent = ''
+  $('#detail-replays').innerHTML = ''
+  $('#detail-transcript').innerHTML = ''
+  $('#detail-solution').textContent = ''
+  $('#detail-msg').textContent = 'Loading…'
+  $('#detail-msg').className = 'msg'
+  $('#replay-frame').hidden = true
+  $('#replay-frame').removeAttribute('src')
+  $('#replay-hint').hidden = false
+  $('#replay-hint').textContent = 'Pick a replay on the left to launch the viewer.'
+  $('#replay-hint').className = 'msg'
+  resetReplaySource()
+}
+
 async function showDetail(tag) {
+  const { detailToken } = historyDetailState.beginDetail()
   detailTag = tag
+  clearDetail(tag)
   const d = await api(`/api/history/${encodeURIComponent(tag)}`)
+  if (!historyDetailState.isDetailCurrent(detailToken)) return
   $('#history-list-view').hidden = true
   $('#history-detail-view').hidden = false
   $('#detail-tag').textContent = tag
@@ -296,26 +352,54 @@ async function showDetail(tag) {
     tb.innerHTML = '<div class="msg">This run is live — view its streaming transcript in the Live tab.</div>'
   } else {
     const blocks = await api(`/api/history/${encodeURIComponent(tag)}/transcript`).catch(() => [])
+    if (!historyDetailState.isDetailCurrent(detailToken)) return
     blocks.forEach((b) => tb.appendChild(renderBlock(b)))
   }
-  $('#detail-solution').textContent = d.hasSolution ? await fetch(`/api/history/${encodeURIComponent(tag)}/solution`).then((r) => r.text()) : '(no solution.cs)'
-  $('#replay-frame').hidden = true
-  $('#replay-hint').hidden = false
+  const solution = d.hasSolution
+    ? await fetch(`/api/history/${encodeURIComponent(tag)}/solution`).then((r) => r.text())
+    : '(no solution.cs)'
+  if (!historyDetailState.isDetailCurrent(detailToken)) return
+  $('#detail-solution').textContent = solution
+}
+
+async function loadReplaySource(tag, file, detailToken, replayToken) {
+  try {
+    const response = await fetch(`/api/history/${encodeURIComponent(tag)}/replays/${encodeURIComponent(file)}/source`)
+    const text = await response.text()
+    if (!historyDetailState.isDetailCurrent(detailToken) || !historyDetailState.isReplayCurrent(replayToken) || detailTag !== tag) return
+    if (response.status === 404) {
+      showReplaySource(file, { kind: 'missing', message: 'No source snapshot is available for this replay. Latest solution.cs is still available.' })
+    } else if (!response.ok) {
+      showReplaySource(file, { kind: 'error', message: text || response.statusText })
+    } else {
+      showReplaySource(file, { kind: 'present', text })
+    }
+  } catch (e) {
+    if (!historyDetailState.isDetailCurrent(detailToken) || !historyDetailState.isReplayCurrent(replayToken) || detailTag !== tag) return
+    showReplaySource(file, { kind: 'error', message: e.message })
+  }
 }
 
 async function launchReplay(tag, file) {
+  const { detailToken, replayToken } = historyDetailState.beginReplay()
+  $$('#detail-replays [data-file]').forEach((li) => li.classList.toggle('sel', li.dataset.file === file))
+  resetReplaySource()
   const hint = $('#replay-hint')
   hint.hidden = false; hint.textContent = `Starting replay viewer for ${file}…`; hint.className = 'msg'
-  $$('.subtabs button').forEach((x) => x.classList.toggle('active', x.dataset.sub === 'replay'))
-  $$('.subtab').forEach((s) => s.classList.toggle('active', s.id === 'sub-replay'))
+  showSubtab('replay')
   try {
     const r = await api('/api/replay', { method: 'POST', body: { tag, file } })
+    if (!historyDetailState.isDetailCurrent(detailToken) || !historyDetailState.isReplayCurrent(replayToken) || detailTag !== tag) return
     const frame = $('#replay-frame')
     // Relative proxy path so the iframe traverses the same origin/proxy that serves
     // the app (works over localhost:8930 and code-hub LAN proxy alike); fall back to
     // the direct url if path is absent.
     frame.src = r.path || r.url; frame.hidden = false; hint.hidden = true
-  } catch (e) { hint.textContent = e.message; hint.className = 'msg err' }
+    void loadReplaySource(tag, file, detailToken, replayToken)
+  } catch (e) {
+    if (!historyDetailState.isDetailCurrent(detailToken) || !historyDetailState.isReplayCurrent(replayToken) || detailTag !== tag) return
+    hint.textContent = e.message; hint.className = 'msg err'
+  }
 }
 
 $('#delete-run').addEventListener('click', async () => {

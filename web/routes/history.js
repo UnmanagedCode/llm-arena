@@ -23,6 +23,10 @@ router.get('/:tag/replays', (req, res, next) => {
   try { res.json(history.listReplays(req.params.tag)) } catch (e) { next(e) }
 })
 
+router.get('/:tag/replays/:file/source', (req, res, next) => {
+  try { res.type('text/plain').send(history.readReplaySource(req.params.tag, req.params.file)) } catch (e) { next(e) }
+})
+
 router.delete('/:tag', (req, res, next) => {
   try { res.json(history.remove(req.params.tag)) } catch (e) { next(e) }
 })
