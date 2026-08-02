@@ -44,6 +44,8 @@ function stamp() {
 //   "boss"        the built-in opponent from mcp/opponents/opponents.json
 //   "baseline"    the pristine mcp/baseline/solution.cs
 //   "run:<tag>"   a run's bot (work copy while it runs, archive after)
+// Each side can separately select `latest` (the run's solution.cs) or a strict
+// test-NNN / submit-NNN source snapshot through aVersion/bVersion.
 
 function bossCommand() {
   const p = path.join(pathsFn().MCP_DIR, 'opponents', 'opponents.json')
@@ -64,21 +66,39 @@ function baselinePath() {
   return path.join(pathsFn().MCP_DIR, 'baseline', 'solution.cs')
 }
 
-// Resolve a side string to { value, kind, label, cmd? , src? }. Throws 400 on a
-// malformed spec, 404 when the named run has no bot to play.
-function resolveSide(value) {
+// Resolve a side string to { value, kind, label, version, versionLabel, cmd? , src? }.
+// The caller only ever supplies a strict snapshot id, not a source path. Throws
+// 400 on malformed specs and 404 when a named run/source snapshot is unavailable.
+function normaliseVersion(value) {
+  if (value == null || String(value).trim() === '') return { id: 'latest', label: 'Latest' }
+  const id = String(value).trim()
+  if (id === 'latest') return { id, label: 'Latest' }
+  return history.parseSolutionSnapshot(id)
+}
+
+function resolveSide(value, version) {
   const v = String(value || '')
-  if (v === 'boss') return { value: v, kind: 'boss', label: 'boss', cmd: bossCommand() }
+  const selected = normaliseVersion(version)
+  if (v === 'boss') {
+    if (selected.id !== 'latest') throw new HttpError(400, 'boss has no solution snapshots')
+    return { value: v, kind: 'boss', label: 'boss', version: selected.id, versionLabel: selected.label, cmd: bossCommand() }
+  }
   if (v === 'baseline') {
+    if (selected.id !== 'latest') throw new HttpError(400, 'baseline has no solution snapshots')
     const src = baselinePath()
     if (!fs.existsSync(src)) throw new HttpError(422, `no baseline bot at ${src}`)
-    return { value: v, kind: 'baseline', label: 'baseline', src }
+    return { value: v, kind: 'baseline', label: 'baseline', version: selected.id, versionLabel: selected.label, src }
   }
   if (v.startsWith('run:')) {
     const tag = history.safeTag(v.slice(4))
-    const src = history.solutionPath(tag)
-    if (!fs.existsSync(src)) throw new HttpError(404, `run '${tag}' has no solution.cs to play`)
-    return { value: v, kind: 'run', label: tag, tag, src }
+    const src = selected.id === 'latest'
+      ? history.solutionPath(tag)
+      : history.solutionSnapshotPath(tag, selected.id)
+    if (!fs.existsSync(src)) {
+      const what = selected.id === 'latest' ? 'solution.cs to play' : `solution snapshot '${selected.id}' to play`
+      throw new HttpError(404, `run '${tag}' has no ${what}`)
+    }
+    return { value: v, kind: 'run', label: tag, tag, version: selected.id, versionLabel: selected.label, src }
   }
   throw new HttpError(400, `invalid side '${v}' (expected "boss", "baseline" or "run:<tag>")`)
 }
@@ -86,15 +106,15 @@ function resolveSide(value) {
 // Everything selectable right now: the built-ins plus every run that has a bot.
 function sides() {
   const out = []
-  if (fs.existsSync(baselinePath())) out.push({ value: 'baseline', kind: 'baseline', label: 'baseline (pristine)' })
+  if (fs.existsSync(baselinePath())) out.push({ value: 'baseline', kind: 'baseline', label: 'baseline (pristine)', versions: [] })
   try {
     bossCommand()
-    out.push({ value: 'boss', kind: 'boss', label: 'boss (built-in)' })
+    out.push({ value: 'boss', kind: 'boss', label: 'boss (built-in)', versions: [] })
   } catch { /* no registry / no boss — just omit it */ }
   for (const r of history.list()) {
     if (!fs.existsSync(history.solutionPath(r.tag))) continue
     const suffix = r.status === 'running' ? ' · running' : r.model ? ` · ${r.model}` : ''
-    out.push({ value: `run:${r.tag}`, kind: 'run', label: `${r.tag}${suffix}` })
+    out.push({ value: `run:${r.tag}`, kind: 'run', label: `${r.tag}${suffix}`, versions: history.listSolutionSnapshots(r.tag) })
   }
   return out
 }
@@ -138,8 +158,8 @@ function discard(id) {
 
 function start(opts = {}) {
   const P = pathsFn()
-  const a = resolveSide(opts.a)
-  const b = resolveSide(opts.b)
+  const a = resolveSide(opts.a, opts.aVersion)
+  const b = resolveSide(opts.b, opts.bVersion)
 
   let seed = null
   if (opts.seed != null && String(opts.seed).trim() !== '') {
@@ -169,8 +189,8 @@ function start(opts = {}) {
 
   const rec = {
     id, dir, status: 'running',
-    a: { value: a.value, kind: a.kind, label: a.label },
-    b: { value: b.value, kind: b.kind, label: b.label },
+    a: { value: a.value, kind: a.kind, label: a.label, version: a.version, versionLabel: a.versionLabel },
+    b: { value: b.value, kind: b.kind, label: b.label, version: b.version, versionLabel: b.versionLabel },
     seed, startedAt: new Date().toISOString(), log: [],
   }
   matches.set(id, rec)

@@ -101,11 +101,15 @@ No `agent-wrapper.sh` teeing (that is a `test`-tool affordance for the agent, an
 only one side), no budget counters, no shared-tree writes.
 
 `web/lib/match.js` resolves sides (`boss` → `opponents.json`, `baseline` → `mcp/baseline`,
-`run:<tag>` → `history.solutionPath()`, which already prefers a live run's work copy), spawns the
-target, and turns `result.json` into the record the UI reads. Matches are **ephemeral by
-decision**: reproducible from seed + sides, so each runs in a temp dir under a session-scoped
-`mkdtemp` root, the build trees are pruned once the game ends (only `replay.json` must outlive
-it, to stay servable), the registry keeps the last 20, and the root is removed on process exit.
+`run:<tag>` → `history.solutionPath()`, which already prefers a live run's work copy). Each run
+side independently resolves `latest` to that mutable source or a strict `test-NNN`/`submit-NNN`
+entry through `history.solutionSnapshotPath()` under its active/archive `replays/` root. Discovery
+lists source snapshots by their `*.cs` files (a replay JSON can be absent after a failed attempt);
+the match copies the selected source bytes to its temp directory before spawning Make. Matches are
+**ephemeral by decision**: reproducible from seed + selected sides, so each runs in a temp dir under
+a session-scoped `mkdtemp` root, the build trees are pruned once the game ends (only `replay.json`
+must outlive it, to stay servable), the registry keeps the last 20, and the root is removed on
+process exit.
 
 ## On-disk state
 

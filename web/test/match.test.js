@@ -43,6 +43,64 @@ test('sides() lists the built-ins plus every run that has a bot', () => {
   assert.match(match.sides().find((s) => s.value === 'run:with-bot').label, /with-bot · opus/)
 })
 
+test('each run side advertises strict source snapshots alongside its Latest default', () => {
+  const root = tmp()
+  const runsDir = matchEnv(root)
+  seedRun(runsDir, 'alpha', {}, {
+    solution: 'class Current {}',
+    replays: {
+      'submit-002.cs': 'class Submit {}',
+      'test-001.cs': 'class Test {}',
+      'test-003.json': '{}',
+      'notes.cs': 'ignored',
+    },
+  })
+  const side = require('../lib/match').sides().find((s) => s.value === 'run:alpha')
+  assert.deepEqual(side.versions.map(({ id, label }) => ({ id, label })), [
+    { id: 'submit-002', label: 'Submit #002' },
+    { id: 'test-001', label: 'Test #001' },
+  ])
+  assert.deepEqual(require('../lib/match').sides().find((s) => s.value === 'boss').versions, [])
+})
+
+test('selected source snapshots materialise independently and persist for rerun', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const runsDir = matchEnv(root, { FAKE_MAKE_LOG: logPath })
+  seedRun(runsDir, 'alpha', {}, {
+    solution: 'class LatestA {}',
+    replays: { 'submit-002.cs': 'class SnapshotA {}' },
+  })
+  seedRun(runsDir, 'beta', {}, {
+    solution: 'class LatestB {}',
+    replays: { 'test-003.cs': 'class SnapshotB {}' },
+  })
+  const match = require('../lib/match')
+
+  const started = match.start({
+    a: 'run:alpha', aVersion: 'submit-002',
+    b: 'run:beta', bVersion: 'test-003', seed: '7',
+  })
+  await settled(match, started.id)
+  const first = JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').pop()).vars
+  assert.equal(fs.readFileSync(first.A, 'utf8'), 'class SnapshotA {}')
+  assert.equal(fs.readFileSync(first.B, 'utf8'), 'class SnapshotB {}')
+  assert.equal(first.ACMD, undefined)
+  assert.equal(first.BCMD, undefined)
+  assert.equal(match.get(started.id).a.version, 'submit-002')
+  assert.equal(match.get(started.id).b.versionLabel, 'Test #003')
+
+  fs.writeFileSync(path.join(runsDir, 'alpha', 'solution.cs'), 'class ChangedLatestA {}')
+  const rerun = match.start({
+    a: started.a.value, aVersion: started.a.version,
+    b: started.b.value, bVersion: started.b.version, seed: started.seed,
+  })
+  await settled(match, rerun.id)
+  const second = JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').pop()).vars
+  assert.equal(fs.readFileSync(second.A, 'utf8'), 'class SnapshotA {}')
+  assert.equal(fs.readFileSync(second.B, 'utf8'), 'class SnapshotB {}')
+})
+
 test('a run-vs-run match reports scores, winner and a replay', async () => {
   const root = tmp()
   const runsDir = matchEnv(root, { FAKE_MAKE_SCORES: '11,4' })
@@ -53,7 +111,7 @@ test('a run-vs-run match reports scores, winner and a replay', async () => {
   const started = match.start({ a: 'run:alpha', b: 'run:beta', seed: '42' })
   assert.equal(started.status, 'running')
   assert.equal(started.seed, 42)
-  assert.deepEqual(started.a, { value: 'run:alpha', kind: 'run', label: 'alpha' })
+  assert.deepEqual(started.a, { value: 'run:alpha', kind: 'run', label: 'alpha', version: 'latest', versionLabel: 'Latest' })
 
   await settled(match, started.id)
   const m = match.get(started.id)
@@ -141,6 +199,9 @@ test('start() validates sides and seed', () => {
   const match = require('../lib/match')
 
   assert.throws(() => match.start({ a: 'run:nope', b: 'boss' }), /no solution.cs to play/)
+  assert.throws(() => match.start({ a: 'boss', b: 'baseline', aVersion: 'test-001' }), /boss has no solution snapshots/)
+  assert.throws(() => match.start({ a: 'baseline', b: 'boss', aVersion: 'submit-1' }), /invalid solution snapshot/)
+  assert.throws(() => match.start({ a: 'run:nope', b: 'boss', aVersion: 'submit-001' }), /no solution snapshot/)
   assert.throws(() => match.start({ a: 'boss' }), /invalid side/)
   assert.throws(() => match.start({ a: 'boss', b: 'sideways' }), /invalid side/)
   assert.throws(() => match.start({ a: 'run:../../etc', b: 'boss' }), /invalid tag/)

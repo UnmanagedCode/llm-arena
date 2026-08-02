@@ -344,6 +344,7 @@ $('#promote-run').addEventListener('click', async () => {
 // offers Re-run rather than persistence.
 let matchId = null
 let matchStream = null
+let matchSides = []
 
 // Badge/label for a finished match: the winning side's name, "tie" only for an
 // actual tied score, or "unknown" when there is no winner (failCause / null
@@ -353,24 +354,54 @@ function winnerLabel(m) {
   return m.winner || 'unknown'
 }
 
+function matchVersionOptions(side) {
+  const versions = side?.kind === 'run' ? side.versions || [] : []
+  const byKind = { submit: [], test: [] }
+  for (const version of versions) if (byKind[version.kind]) byKind[version.kind].push(version)
+  const groups = ['submit', 'test'].map((kind) => byKind[kind].length
+    ? `<optgroup label="${kind === 'submit' ? 'Submit snapshots' : 'Test snapshots'}">${byKind[kind]
+      .map((version) => `<option value="${esc(version.id)}">${esc(version.label)}</option>`).join('')}</optgroup>`
+    : '').join('')
+  return `<option value="latest">Latest</option>${groups}`
+}
+
+function loadMatchVersions(sideSel, versionSel) {
+  const side = matchSides.find((candidate) => candidate.value === sideSel.value)
+  const keep = versionSel.value
+  versionSel.innerHTML = matchVersionOptions(side)
+  const selectable = side?.kind === 'run'
+  versionSel.disabled = !selectable
+  if (selectable && (side.versions || []).some((version) => version.id === keep)) versionSel.value = keep
+  else versionSel.value = 'latest'
+}
+
 async function loadMatchSides() {
-  const sides = await api('/api/matches/sides').catch(() => [])
-  const opts = sides.map((s) => `<option value="${esc(s.value)}">${esc(s.label)}</option>`).join('')
+  matchSides = await api('/api/matches/sides').catch(() => [])
+  const opts = matchSides.map((s) => `<option value="${esc(s.value)}">${esc(s.label)}</option>`).join('')
   for (const sel of [$('#match-a'), $('#match-b')]) {
     const keep = sel.value
     sel.innerHTML = opts || '<option value="">(nothing to play — archive a run first)</option>'
-    if (keep && sides.some((s) => s.value === keep)) sel.value = keep
+    if (keep && matchSides.some((s) => s.value === keep)) sel.value = keep
   }
   // Default to two different sides so the first click is meaningful.
-  if (!$('#match-a').value && sides[0]) $('#match-a').value = sides[0].value
-  if (!$('#match-b').value) $('#match-b').value = (sides[1] || sides[0] || {}).value || ''
+  if (!$('#match-a').value && matchSides[0]) $('#match-a').value = matchSides[0].value
+  if (!$('#match-b').value) $('#match-b').value = (matchSides[1] || matchSides[0] || {}).value || ''
+  loadMatchVersions($('#match-a'), $('#match-a-version'))
+  loadMatchVersions($('#match-b'), $('#match-b-version'))
+}
+
+$('#match-a').addEventListener('change', () => loadMatchVersions($('#match-a'), $('#match-a-version')))
+$('#match-b').addEventListener('change', () => loadMatchVersions($('#match-b'), $('#match-b-version')))
+
+function matchSideLabel(side) {
+  return `${side.label} · ${side.versionLabel || (side.version === 'latest' || !side.version ? 'Latest' : side.version)}`
 }
 
 async function loadMatches() {
   const rows = await api('/api/matches').catch(() => [])
   const ul = $('#match-list')
   ul.innerHTML = rows.length
-    ? rows.map((m) => `<li data-id="${esc(m.id)}"><span>${esc(m.a.label)} vs ${esc(m.b.label)}</span>
+    ? rows.map((m) => `<li data-id="${esc(m.id)}"><span>${esc(matchSideLabel(m.a))} vs ${esc(matchSideLabel(m.b))}</span>
         <span class="badge ${esc(m.status)}">${esc(m.status === 'done' ? winnerLabel(m) : m.status)}</span></li>`).join('')
     : '<li class="msg">No matches this session.</li>'
   $$('#match-list [data-id]').forEach((li) => li.addEventListener('click', () => openMatch(li.dataset.id)))
@@ -379,7 +410,11 @@ async function loadMatches() {
 
 $('#match-form').addEventListener('submit', async (e) => {
   e.preventDefault()
-  await playMatch({ a: $('#match-a').value, b: $('#match-b').value, seed: $('#match-seed').value })
+  await playMatch({
+    a: $('#match-a').value, aVersion: $('#match-a-version').value,
+    b: $('#match-b').value, bVersion: $('#match-b-version').value,
+    seed: $('#match-seed').value,
+  })
 })
 
 async function playMatch(body) {
@@ -398,7 +433,7 @@ async function playMatch(body) {
 async function openMatch(id) {
   matchId = id
   const m = await api(`/api/matches/${encodeURIComponent(id)}`)
-  $('#match-title').textContent = `${m.a.label} vs ${m.b.label}${m.seed != null ? ` · seed ${m.seed}` : ''}`
+  $('#match-title').textContent = `${matchSideLabel(m.a)} vs ${matchSideLabel(m.b)}${m.seed != null ? ` · seed ${m.seed}` : ''}`
   $('#match-frame').hidden = true
   $('#match-log').textContent = ''
   renderMatch(m)
@@ -424,7 +459,7 @@ function renderMatch(m) {
     box.innerHTML = `<p class="msg err">${esc(m.error || 'match failed')}</p>`
   } else {
     const side = (s, score, win) => `<div class="side${win ? ' win' : ''}">
-      <div class="who">${esc(s.label)}${win ? ' 🏆' : ''}</div><div class="pts">${esc(score ?? '?')}</div></div>`
+      <div class="who">${esc(matchSideLabel(s))}${win ? ' 🏆' : ''}</div><div class="pts">${esc(score ?? '?')}</div></div>`
     box.innerHTML = `<div class="scoreline">
         ${side(m.a, m.scores?.a, m.winnerSide === 0)}
         <span class="vs">vs</span>
@@ -437,7 +472,11 @@ function renderMatch(m) {
   $('#match-rerun').hidden = !done
   $('#match-delete').hidden = !done
   $('#match-replay').hidden = !(done && m.hasReplay)
-  $('#match-rerun').onclick = () => playMatch({ a: m.a.value, b: m.b.value, seed: m.seed ?? '' })
+  $('#match-rerun').onclick = () => playMatch({
+    a: m.a.value, aVersion: m.a.version,
+    b: m.b.value, bVersion: m.b.version,
+    seed: m.seed ?? '',
+  })
   $('#match-delete').onclick = async () => {
     await api(`/api/matches/${encodeURIComponent(m.id)}`, { method: 'DELETE' })
     matchId = null

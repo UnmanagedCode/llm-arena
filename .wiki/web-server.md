@@ -247,6 +247,21 @@ Two bots compile into *separate* dirs (`OUT/{a,b}/`, each with a copy of
 only distinct directories keep them apart. Build them sequentially: concurrent restores contend
 on the shared NuGet lock.
 
+## Match source-version selection
+
+`web/lib/history.js` owns active-vs-archive source resolution. Match uses `solutionPath(tag)` for
+`latest`, while `listSolutionSnapshots(tag)`/`solutionSnapshotPath(tag, id)` resolve only
+`test-NNN` and `submit-NNN` source files below that same run's `replays/` directory
+(`web/lib/history.js:30-78`). A snapshot needs its `.cs` source but not a replay JSON: a consumed
+attempt may fail while producing/parsing its replay. The strict id parser is the path-safety
+boundary; Match never receives a client-supplied source path.
+
+A Match record retains each side's normalized `version` and `versionLabel`, so Re-run repeats a
+fixed source selection and returns a clear 404 if it has been removed; `latest` deliberately
+continues to resolve the run's mutable `solution.cs` (`web/lib/match.js:69-101`). Materialising
+that chosen source into the match temp directory preserves the source bytes for the started Match,
+but does **not** establish that an MCP attempt snapshot equals the DLL that originally played it.
+
 ## Matches are ephemeral by decision
 
 A match is reproducible from its seed plus the two chosen sides, so nothing is persisted —
