@@ -126,8 +126,13 @@ cat > "$w/mcp.json" <<EOF
            "ARENA_CHALLENGE_DIR": "$CHALLENGE_DIR" } } } }
 EOF
 
+export CLAUDE_CODE_DISABLE_AUTO_MEMORY="1"
 # Launcher seam (mirrors harness/Makefile $(LAUNCH)); see .wiki/harness-adapter.md.
 if [ "$BACKEND" = ollama ]; then
+  export MAX_THINKING_TOKENS="65536"
+  export CLAUDE_CODE_MAX_OUTPUT_TOKENS="65536"
+  export CLAUDE_CODE_AUTO_COMPACT_WINDOW="1000000" #TODO introduce ${OLLAMA_MAX_CONTEXT_TOKENS}
+  export CLAUDE_CODE_MAX_CONTEXT_TOKENS="1000000"  #TODO introduce ${OLLAMA_MAX_CONTEXT_TOKENS}
   launcher=(ollama launch claude --model "$MODEL" --yes --)
 elif [ "$BACKEND" = openrouter ]; then
   # openrouter speaks the Anthropic API via OpenRouter's "Anthropic skin": point
@@ -137,7 +142,14 @@ elif [ "$BACKEND" = openrouter ]; then
   export ANTHROPIC_BASE_URL="${OPENROUTER_BASE_URL:-https://openrouter.ai/api}"
   export ANTHROPIC_AUTH_TOKEN="${OPENROUTER_API_KEY}"
   export ANTHROPIC_API_KEY=""
-  export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${OPENROUTER_AUTO_COMPACT_WINDOW}"
+  export MAX_THINKING_TOKENS="65536"
+  export CLAUDE_CODE_MAX_OUTPUT_TOKENS="65536"
+  export CLAUDE_CODE_AUTO_COMPACT_WINDOW="${OPENROUTER_AUTO_COMPACT_WINDOW}" #TODO rename ${OPENROUTER_AUTO_COMPACT_WINDOW} -> ${OPENROUTER_MAX_CONTEXT_TOKENS} 
+  export CLAUDE_CODE_MAX_CONTEXT_TOKENS="${OPENROUTER_AUTO_COMPACT_WINDOW}"  #TODO rename ${OPENROUTER_AUTO_COMPACT_WINDOW} -> ${OPENROUTER_MAX_CONTEXT_TOKENS} 
+  export ANTHROPIC_DEFAULT_OPUS_MODEL="${MODEL}"
+  export ANTHROPIC_DEFAULT_SONNET_MODEL="${MODEL}"
+  export ANTHROPIC_DEFAULT_HAIKU_MODEL="${MODEL}"
+  export CLAUDE_CODE_SUBAGENT_MODEL="${MODEL}"
   launcher=("$CLAUDE")
 else
   launcher=("$CLAUDE")
