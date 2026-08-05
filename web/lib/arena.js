@@ -106,9 +106,12 @@ function classify(m) {
   return { outcome: 'draw', failed: false }
 }
 
-// Keep only the newest arena match in match.js's ring: a long arena session must
-// not flush the user's manual Match-tab records out of MAX_MATCHES. discard()
-// harvests the finished builds into the cache first, so nothing is wasted.
+// Keep only the newest arena match in match.js's ring, so the arena occupies <=2
+// of its MAX_MATCHES slots (this one plus the in-flight one) instead of one per
+// game. That bounds the arena's OWN footprint; it does NOT reserve slots for the
+// user, since the ring is shared and capped — match.js's evict() is what keeps a
+// forced eviction off a *running* match. discard() harvests the finished builds
+// into the cache first, so nothing is wasted.
 function retain(id) {
   retained.push(id)
   while (retained.length > KEEP_MATCHES) {

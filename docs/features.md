@@ -78,9 +78,11 @@ Start it with `make web` (default http://localhost:8930). Tabs:
     banner and the new bytes enter as a fresh provisional entry — an earned rating is never
     silently transferred to different code.
   - Limitations: the arena keeps only its most recent match inspectable (older arena matches are
-    pruned out of the Match tab's ring on purpose, so a long session can't flush your own
-    matches); and the build cache holds `build-cache.MAX_ENTRIES` entries, so a pool with more
-    distinct sources than that will recompile as entries are evicted.
+    pruned out of the Match tab's ring on purpose, so a running arena adds only ~2 entries there
+    rather than one per game — but the ring is *shared* and capped, so a nearly-full Match tab will
+    still lose its oldest **finished** matches while the arena runs; a match that is still *running*
+    is never evicted); and the build cache holds `build-cache.MAX_ENTRIES` entries, so a pool with
+    more distinct sources than that will recompile as entries are evicted.
 - **Replays** — launch any replay (archived or from a live run, or a match) in the CodinGame
   viewer (iframed). One at a time: starting another replaces the running one (waiting out the
   previous server first, so the viewer never shows the replay you just left), and two starts

@@ -395,10 +395,21 @@ no `dotnet build`). It changes nothing about build inputs, key material or `matc
   kills the current child and the still-running loop immediately spawns a replacement that nothing
   will ever reap. It is synchronous for the same reason `replay.stop()` is: a process `exit`
   handler can't await.
-- **The arena prunes its own matches out of `match.js`'s ring** (`KEEP_MATCHES`). Without that, a
-  long arena session flushes the user's manual Match-tab records out of `MAX_MATCHES = 20` within
-  20 games. The cost is that older arena matches aren't inspectable/replayable — the persisted log
-  carries the scores and deltas instead.
+- **The arena prunes its own matches out of `match.js`'s ring** (`KEEP_MATCHES`), so it occupies
+  ≤2 slots (in-flight + retained) rather than one per game — otherwise a long session churns 20
+  records through the shared ring in 20 games. The cost is that older arena matches aren't
+  inspectable/replayable; the persisted log carries the scores and deltas instead.
+  **This is not a reservation, and the first version of this note overclaimed it as one.** The ring
+  is shared and capped, so once the user holds ~19 matches every arena `match.start` pushes it past
+  `MAX_MATCHES` and something gets evicted regardless of `KEEP_MATCHES`. That mattered because
+  eviction is `discard()`, which **SIGTERMs a running match's process group** — so the arena could
+  kill a user's in-flight game just by needing a slot (reproduced: the oldest record, a live user
+  match, was killed and `match.get` then 404'd). `evict()` now picks the oldest **finished** record
+  and only falls back to a running one when *every* record is running (which needs `MAX_MATCHES`
+  concurrent live games). The hard cap is deliberately kept rather than letting the ring grow, so
+  the residual is: with a ring full of running matches, the oldest running one is still the victim.
+  Pinned by an arena test that fills the ring for real and holds one live user match — a test with
+  an empty ring cannot see this at all.
 - **A failed match counts toward `MAX_CONSECUTIVE_FAILURES`; a scoreless one does not.** A match
   that ran but reported no scores (a `failCause`) is logged `unrated` and is not a toolchain
   problem; a match that *failed* is, and after N in a row the arena stops with `lastError` rather

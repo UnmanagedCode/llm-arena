@@ -193,8 +193,13 @@ emit. The in-flight match's `log:<id>` events are forwarded to the arena's own `
 - **Failure handling**: a match that produced no scores is logged `unrated`. A match that *failed*
   also counts toward `MAX_CONSECUTIVE_FAILURES`, after which the arena stops with `lastError` set
   rather than spinning on a broken toolchain. Any thrown error backs off `ERROR_BACKOFF_MS`.
-- **`KEEP_MATCHES`** bounds how many arena matches stay in `match.js`'s `MAX_MATCHES` ring, so a
-  long arena session cannot flush the user's own Match-tab records.
+- **`KEEP_MATCHES`** bounds how many matches the **arena itself** leaves in `match.js`'s shared
+  `MAX_MATCHES` ring (its in-flight one plus the one it retains, so ≤2), instead of one per game.
+  It does **not** reserve slots: the ring is shared, so once the user's own matches nearly fill it,
+  each arena match still pushes it over the cap and evicts the oldest record. What is guaranteed is
+  that the victim is never a **running** match unless every record in the ring is running —
+  `match.js`'s `evict()` prefers the oldest finished one, because `discard()` SIGTERMs a running
+  match's process group.
 - **Identity is the slot, not the bytes** — `<tag>@submit-NNN` / `@test-NNN` / `@final`, with a
   `#<generation>` suffix after a reuse. That is sound because snapshots are written once by
   `runWithBudget` and thereafter only copied (work copy → archive) byte-for-byte, and the `@final`

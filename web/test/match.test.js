@@ -198,6 +198,43 @@ test('discard() kills a still-running match child instead of orphaning it', asyn
   assert.throws(() => match.get(m.id), /no match/)
 })
 
+// The ring cap is enforced by discarding a record, and discard() kills a running
+// match's process group (the test above) — so filling the ring must not be able to
+// kill a game that is still playing. Any caller can hit this; the ELO arena hits it
+// systematically, since it starts a match per iteration.
+test('the ring cap evicts the oldest FINISHED match, never a running one', async () => {
+  const root = tmp()
+  const pidFile = path.join(root, 'child.pid')
+  matchEnv(root)
+  const match = require('../lib/match')
+
+  // The OLDEST record is a match that never finishes. fake-make reads
+  // FAKE_MAKE_HANG at spawn time, so unsetting it leaves later matches normal.
+  process.env.FAKE_MAKE_HANG = pidFile
+  const live = match.start({ a: 'baseline', b: 'boss' })
+  await waitFor(() => fs.existsSync(pidFile), { timeout: 5000 })
+  delete process.env.FAKE_MAKE_HANG
+  const pid = Number(fs.readFileSync(pidFile, 'utf8').trim())
+
+  // Fill the rest of the ring with finished matches, then add one too many.
+  const finished = []
+  while (match.list().length < match.MAX_MATCHES) {
+    const m = match.start({ a: 'baseline', b: 'boss' })
+    await settled(match, m.id)
+    finished.push(m.id)
+  }
+  const overflow = match.start({ a: 'baseline', b: 'boss' })
+  await settled(match, overflow.id)
+
+  assert.equal(match.list().length, match.MAX_MATCHES, 'the hard cap still holds')
+  assert.equal(match.get(live.id).status, 'running', 'the running match is not the victim')
+  assert.doesNotThrow(() => process.kill(pid, 0), 'and its process group was not killed')
+  assert.throws(() => match.get(finished[0]), /no match/, 'the oldest FINISHED match was evicted instead')
+
+  match.remove(live.id)
+  await waitFor(() => { try { process.kill(pid, 0); return false } catch { return true } }, { timeout: 5000 })
+})
+
 test('sides resolve to the right make vars: boss is a command, bots are sources', async () => {
   const root = tmp()
   const logPath = path.join(root, 'make.log')

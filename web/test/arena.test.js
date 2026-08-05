@@ -185,6 +185,56 @@ test('an unchanged source is replayed from the build cache, never recompiled', a
   }
 })
 
+// The dangerous interaction: retain() bounds the arena's OWN records, but the ring
+// is shared, so an arena match still pushes a full ring over MAX_MATCHES and forces
+// an eviction — and evicting a running record would SIGTERM that game's process
+// group. Pinning it needs a ring that is genuinely FULL and holds a live user
+// match; the KEEP_MATCHES test below has zero user matches and cannot see this.
+test('an arena match never evicts a user match that is still running', async () => {
+  const root = tmp()
+  const hang = path.join(root, 'hang.pid')
+  const { runsDir, eloFile } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const match = require('../lib/match')
+  const arena = require('../lib/arena')
+
+  // A user match that never finishes. fake-make reads FAKE_MAKE_HANG at spawn
+  // time (spawn inherits process.env), so unsetting it afterwards leaves the
+  // arena's own matches unaffected.
+  process.env.FAKE_MAKE_HANG = hang
+  const userMatch = () => match.start({ a: 'run:alpha', aVersion: 'submit-001', b: 'run:beta', bVersion: 'submit-001' })
+  const live = userMatch()
+  await waitFor(() => (fs.existsSync(hang) ? true : null), { timeout: 20000, interval: 25 })
+  delete process.env.FAKE_MAKE_HANG
+  const livePid = Number(fs.readFileSync(hang, 'utf8'))
+
+  // Fill the rest of the ring with finished user matches.
+  while (match.list().length < match.MAX_MATCHES) {
+    const m = userMatch()
+    await waitFor(() => (match.get(m.id).status !== 'running' ? true : null), { timeout: 20000, interval: 20 })
+  }
+  assert.equal(match.list().length, match.MAX_MATCHES, 'the ring is full before the arena starts')
+  assert.equal(match.get(live.id).status, 'running')
+
+  // Now the arena starts adding matches to an already-full ring.
+  arena.start()
+  await waitForMatches(eloFile, 3)
+  arena.stop()
+  await arena.whenIdle()
+
+  // The live user match must have survived, both as a record and as a process.
+  assert.equal(match.get(live.id).status, 'running', 'the running user match must not be evicted')
+  assert.doesNotThrow(() => process.kill(livePid, 0), 'its process group must not have been killed')
+  // Something WAS evicted (the ring is capped) — it was a finished record.
+  assert.ok(match.list().length <= match.MAX_MATCHES, 'the cap still holds')
+
+  match.remove(live.id) // reap the hung child before afterEach
+  await waitFor(() => {
+    try { process.kill(livePid, 0); return null } catch { return true }
+  }, { timeout: 10000, interval: 50 })
+})
+
 test('arena matches do not accumulate in the Match tab ring', async () => {
   const root = tmp()
   const { runsDir, eloFile } = arenaEnv(root)
@@ -196,10 +246,11 @@ test('arena matches do not accumulate in the Match tab ring', async () => {
   arena.stop()
   await arena.whenIdle()
 
-  // KEEP_MATCHES bounds what the arena leaves behind, so a long session cannot
-  // flush the user's own matches out of match.js's MAX_MATCHES ring.
+  // KEEP_MATCHES bounds the arena's OWN footprint in match.js's shared ring, so it
+  // leaves ~1 record behind rather than one per game. (This says nothing about
+  // evicting the user's matches — the test above covers that interaction.)
   assert.ok(require('../lib/match').list().length <= arena.KEEP_MATCHES,
-    'the arena must not fill the session match ring')
+    'the arena must not accumulate its own records in the session match ring')
 })
 
 // --- stop -------------------------------------------------------------------
