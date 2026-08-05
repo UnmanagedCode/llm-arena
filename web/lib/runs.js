@@ -17,8 +17,9 @@ function stamp() {
   return new Date().toISOString().replace(/[:.]/g, '').replace('T', '-').slice(0, 15)
 }
 
-// Start a fresh run, or (with resumeSid) a resume that restores the run's own
-// archive into its isolated copy — never the shared mcp tree.
+// Start a fresh run, or (with resumeSid + resumeSrc) a resume that restores the
+// resumeSrc archive into this run's isolated copy — never the shared mcp tree, and
+// never writing the source archive (this run archives under its own tag).
 function start(opts) {
   const P = pathsFn()
   const tag = history.safeTag(opts.tag)
@@ -53,6 +54,9 @@ function start(opts) {
   if (opts.submitLimit != null && opts.submitLimit !== '') env.ARENA_SUBMIT_LIMIT = String(opts.submitLimit)
   if (P.CLAUDE) env.CLAUDE = P.CLAUDE
   if (opts.resumeSid) env.RESUME_SID = opts.resumeSid
+  // Archive to restore session state from — set when resuming into a fresh tag so
+  // run-one.sh reads that archive instead of this run's (empty) own one.
+  if (opts.resumeSrc) env.RESUME_SRC = opts.resumeSrc
   // openrouter env for the run-one.sh launcher (never stored on the record or
   // echoed back; the api key is a launch-time secret).
   if (backend === 'openrouter') {
@@ -64,7 +68,8 @@ function start(opts) {
   const child = spawn('bash', [P.RUN_ONE], { env, detached: true, stdio: ['ignore', 'pipe', 'pipe'] })
   const rec = {
     tag, model, backend, logPath, pid: child.pid, status: 'running',
-    startedAt: new Date().toISOString(), resume: !!opts.resumeSid, output: [], child,
+    startedAt: new Date().toISOString(), resume: !!opts.resumeSid,
+    resumedFrom: opts.resumeSrc || null, output: [], child,
   }
   runs.set(tag, rec)
 
@@ -102,7 +107,8 @@ function cancel(tag) {
 function pub(r) {
   return {
     tag: r.tag, model: r.model, backend: r.backend, status: r.status,
-    startedAt: r.startedAt, resume: r.resume, pid: r.pid, logPath: r.logPath,
+    startedAt: r.startedAt, resume: r.resume, resumedFrom: r.resumedFrom ?? null,
+    pid: r.pid, logPath: r.logPath,
     exitCode: r.exitCode ?? null, error: r.error ?? null,
   }
 }

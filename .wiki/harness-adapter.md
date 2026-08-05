@@ -62,8 +62,9 @@ them (see `harness/summarize.js:parseTranscript`):
 - `{type:"result", subtype, num_turns, total_cost_usd, duration_ms}` → outcome, turn count, cost,
   duration. `total_cost_usd`/`duration_ms` may be absent for non-metered backends → null in meta.
 
-`session_id` is what `make resume` reattaches to; a backend without resumable sessions simply won't
-support `make resume` (the id will be absent).
+`session_id` is what `make resume` (and the web resume path) reattaches to; a backend without
+resumable sessions simply won't support resume (the id will be absent). Each resume produces its own
+archive with its own `session_id`, so resumes chain.
 
 ## 3. Archive format (`runs/<tag>/`)
 
@@ -80,8 +81,15 @@ still uses `jsonl_to_md.py`); both render the same shapes.
 ```
 { tag, model, backend, started, finished, result, num_turns, cost_usd, duration_s,
   tools: {<tool>: <count>}, tests: {count, scores[], last}, submits: {count, scores[], last},
-  counters: {test, submit, bash} | null, session_id }
+  counters: {test, submit, bash} | null, session_id,
+  max_budget: <usd> | null, resumed_from: <tag> | null }
 ```
+
+`max_budget` is the `MAX_BUDGET` cap the run launched with (`null` = uncapped or unknown);
+`resumed_from` is the archive tag a resume continued from (`null` for a fresh run). Both are
+written by `run-one.sh` only, via the `--max-budget` / `--resumed-from` flags of `write-meta.js`
+(kebab on the CLI, camelCase in `summarize.js` opts). `mcp` `make save` passes neither, and
+`migrate-meta.js` does not backfill them — treat both as absent on legacy runs, never as `0`/`''`.
 
 `started` is `finished − duration_s` when not captured directly (single runs); `run-parallel.sh`
 records real per-run wall-clock `started`/`finished`. `backend` comes from the `.backend` sidecar

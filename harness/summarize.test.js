@@ -70,6 +70,21 @@ test('buildMeta options override transcript model and default backend', () => {
   assert.equal(meta.backend, 'ollama')
 })
 
+test('buildMeta defaults max_budget and resumed_from to null', () => {
+  const meta = buildMeta({ transcript: tmpTranscript(FIXTURE), tag: 'opus' })
+  assert.equal(meta.max_budget, null)  // unknown/uncapped, never the string ''
+  assert.equal(meta.resumed_from, null) // a plain run resumed nothing
+})
+
+test('buildMeta records max_budget as a number and the resumed-from lineage', () => {
+  const meta = buildMeta({ transcript: tmpTranscript(FIXTURE), maxBudget: '7.5', resumedFrom: 'opus' })
+  assert.strictEqual(meta.max_budget, 7.5) // coerced from the CLI string
+  assert.equal(meta.resumed_from, 'opus')
+  // An empty MAX_BUDGET means "no cap" in run-one.sh → null, not 0/NaN.
+  assert.equal(buildMeta({ transcript: tmpTranscript(FIXTURE), maxBudget: '' }).max_budget, null)
+  assert.equal(buildMeta({ transcript: tmpTranscript(FIXTURE), maxBudget: 'abc' }).max_budget, null)
+})
+
 test('renderText produces a human summary with the key lines', () => {
   const meta = buildMeta({ transcript: tmpTranscript(FIXTURE), tag: 'opus', finished: '2026-07-16T10:02:00Z' })
   const txt = renderText(meta)

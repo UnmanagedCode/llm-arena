@@ -93,6 +93,13 @@ make resume
 
 `MODEL` and `MAX_BUDGET` still apply (e.g. `make resume RUN=opus MODEL=opus MAX_BUDGET=20`).
 
+`make resume` restores into the **shared** `mcp/` tree and does not re-archive. The web control
+surface resumes differently and non-destructively: `run-one.sh` with `RESUME_SID` +
+`RESUME_SRC=<source tag>` restores the source archive into `.work/<TAG>/` only, then archives to
+`runs/<TAG>/` — so `TAG` must be a fresh tag (the web server derives `<source>-r2`, `-r3`, …) or
+`archive()`'s `rm -rf runs/$TAG` destroys the run being resumed. The new run's `meta.json` records
+`resumed_from` and the `max_budget` it ran under.
+
 **Machine-local limitation:** Claude's session store lives at
 `~/.claude/projects/<cwd-hash>/` on the machine that ran the original session.
 `make resume` must be run from the same `harness/` directory on the same machine; the

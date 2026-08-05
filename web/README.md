@@ -31,7 +31,8 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   game scores) as they happen; **Cancel** kills the run cleanly (partial archive).
 - **History** — every archived run from `harness/runs/*/meta.json`. Detail view: full meta,
   rendered transcript, **Latest solution.cs** (the live work-copy source or archived final source),
-  replays, and **Resume / Promote / Delete**. A launched replay shows its paired
+  replays, and **Resume into a new run** (new `MAX_BUDGET` + optional new tag; the run you resume is
+  never modified) **/ Promote / Delete**. A launched replay shows its paired
   `replays/<attempt>.cs` snapshot directly below the viewer; an absent sidecar is explicit and
   never replaced with Latest solution.cs.
 - **Match** — play two bots **head-to-head** in one real game. Each side is picked independently:
@@ -79,8 +80,10 @@ source of truth for isolation, archiving, and meta.
 
 Key seams and contracts:
 - **Isolation + archive** live in `harness/run-one.sh` (shared with `run-parallel.sh`); the
-  server spawns it per run. Resume restores the archive into the run's **own isolated
-  `.work/<tag>` copy**, never the shared `mcp/` tree.
+  server spawns it per run. Resume starts a **new run** whose `.work/<newTag>` copy is hydrated from
+  the source run's archive (`RESUME_SRC`), never the shared `mcp/` tree; the source archive is only
+  read. New tag defaults to `<source>-r2`/`-r3`/…, and its `meta.json` records `resumed_from` +
+  `max_budget`.
 - **meta.json** is produced by `harness/summarize.js` → `write-meta.js`; the web reads it directly.
 - **Head-to-head** is `make -C mcp match` → `mcp/runner/match.sh` (same reason as replay: the Java
   classpath and the dotnet build recipe stay single-sourced in `mcp/`). The engine plays two

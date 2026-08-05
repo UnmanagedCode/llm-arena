@@ -30,15 +30,27 @@ The per-run isolation + archive logic used to be inline in `run-parallel.sh`. It
 to `runs/<tag>/`). `run-parallel.sh` parses the RUNS grammar and backgrounds `run-one.sh` per
 entry; `web/lib/runs.js` spawns it per run. Change isolation/archive behavior in **one** place.
 `run-one.sh` is parameterized entirely by env (`TAG MODEL BACKEND LOG MAX_BUDGET ARENA_TEST_LIMIT
-ARENA_SUBMIT_LIMIT CLAUDE STARTED RESUME_SID PROMPT MCP_SRC CHALLENGE_DIR RUNS_DIR WORK_ROOT`).
+ARENA_SUBMIT_LIMIT CLAUDE STARTED RESUME_SID RESUME_SRC PROMPT MCP_SRC CHALLENGE_DIR RUNS_DIR
+WORK_ROOT`).
 
 ## Resume restores into the isolated copy, NOT the shared mcp tree
 
 `make -C harness resume RUN=<tag>` restores the archive into the **shared** `mcp/` working tree
 (`make -C mcp restore`). The web/`run-one.sh` resume path deliberately does **not**: with
-`RESUME_SID` set, it restores the run's archive into that run's own `.work/<tag>` copy, so a
+`RESUME_SID` set, it restores `runs/<RESUME_SRC>` into the new run's own `.work/<tag>` copy, so a
 resume can't stomp a concurrent run or the shared tree. `promote`/`reset` remain the explicit,
 separate shared-tree operations. This was a specific design steer.
+
+## A web resume is a NEW run; the source archive is read-only
+
+`archive()` starts with `rm -rf runs/$TAG`, so resuming under the same tag destroys the archive it
+resumed from (transcript, meta, replays, `.session-id` — no generations are kept). `RESUME_SRC`
+exists to break that: `web/lib/manage.js` resumes into a fresh tag (first free `<base>-r<N>`, or an
+explicit `tag` that is rejected on collision with an archive dir **or** a live run) and passes the
+source tag as `RESUME_SRC`. The new run's `meta.json` carries `resumed_from` plus the `max_budget`
+it ran under; an omitted resume budget inherits the source run's `max_budget`. `history.hasRun()`
+is the archive-exists check that keeps a new tag from clobbering an archive.
+`web/test/resume-e2e.test.js` pins this by byte-snapshotting the source dir across a real resume.
 
 ## `node --test` runs EVERY `.js` under a `test/` dir as a test file
 

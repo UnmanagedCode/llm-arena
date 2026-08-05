@@ -20,9 +20,19 @@ Lifecycle:
    `.session-id`, `.backend`, `prompt.md`, and `meta.{json,txt}` (via `write-meta.js`).
    Cancel therefore yields a **partial** archive. Then remove the `.work/<tag>` copy.
 
-**Resume** (`RESUME_SID` set): restores the run's own archive into its `.work/<tag>` copy —
-never the shared `mcp/` tree — so a resume can't stomp concurrent runs. Shared-tree
-`promote`/`reset` are separate, deliberate management actions.
+**Resume** (`RESUME_SID` set): restores `runs/<RESUME_SRC>` (default `<TAG>`) — its
+`solution.cs`, `replays/`, `.counters.json` — into the `.work/<tag>` copy, then `make -s
+build-solution` instead of `make -s reset`. Never the shared `mcp/` tree, so a resume can't stomp
+concurrent runs. Shared-tree `promote`/`reset` are separate, deliberate management actions.
+
+Because step 4 archives with `rm -rf runs/<TAG>`, a resume **must** run under a fresh `TAG` with
+`RESUME_SRC` naming the run it continues, or it destroys the archive it resumed from. The web path
+(`manage.resume`) always does this: it derives a free `<base>-r<N>` tag (or takes an explicit
+non-colliding `tag`), so the source archive is read-only and each resume is an independent run.
+The resumed run's `meta.json` records `resumed_from: <source tag>`; every run records
+`max_budget` (the `MAX_BUDGET` cap it launched with, `null` when uncapped/unknown — older
+`meta.json` files are not backfilled). An omitted resume budget reuses the source run's
+`max_budget`, else `run-one.sh`'s default.
 
 ## Web server (`web/`)
 
@@ -116,7 +126,8 @@ process exit.
 ## On-disk state
 
 - `harness/runs/<tag>/` — the central archive store (contract in
-  [.wiki/harness-adapter.md](../.wiki/harness-adapter.md)).
+  [.wiki/harness-adapter.md](../.wiki/harness-adapter.md)). One dir per run; a resume writes a new
+  sibling `<base>-r<N>/` rather than overwriting its source, with the lineage in its `meta.json`.
 - `harness/logs/web-<ts>-<tag>.jsonl` — live transcript of a web-started run (tailed for SSE).
 - `harness/.work/<tag>/` — a run's isolated copy (created and removed by `run-one.sh`).
 - `$TMPDIR/arena-match-*/<id>/` — a match's scratch (bot sources + `replay.json`); session-scoped,

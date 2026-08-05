@@ -54,7 +54,9 @@ See [harness/README.md](harness/README.md) (running, archiving, transcripts),
 - Budgets: `ARENA_TEST_LIMIT` (default 50), `ARENA_SUBMIT_LIMIT` (default 5),
   `ARENA_BASH_LIMIT` (0 = unlimited) — set in `harness/mcp.json`.
 - Saved runs live in one central store, `harness/runs/<name>/` (`RUNS_DIR` in
-  `mcp/Makefile` points there).
+  `mcp/Makefile` points there). Resuming a run writes a **new** sibling run
+  (`<name>-r2`, `-r3`, …) under a new `MAX_BUDGET`, leaving the original intact —
+  see [docs/features.md](docs/features.md) and [docs/architecture.md](docs/architecture.md).
 
 ## Adding a new challenge
 

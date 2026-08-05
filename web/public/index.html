@@ -133,7 +133,15 @@
             <h4>meta</h4>
             <pre id="detail-meta"></pre>
             <div class="row">
-              <button id="resume-run">Resume</button>
+              <label>MAX_BUDGET (USD)
+                <input id="resume-budget" type="number" step="0.01" min="0" placeholder="10" />
+              </label>
+              <label>New tag
+                <input id="resume-tag" placeholder="auto (&lt;tag&gt;-r2)" pattern="[A-Za-z0-9._-]+" />
+              </label>
+            </div>
+            <div class="row">
+              <button id="resume-run">Resume into a new run</button>
               <button id="promote-run">Promote to working tree</button>
               <button id="delete-run" class="danger">Delete</button>
             </div>
