@@ -98,14 +98,16 @@ twice with plain command strings (`mcp/runner/SolutionRunner.java`), so a match 
 not two games compared. Only `mcp/server.js`'s `test`/`submit` fix one side to a configured
 opponent — that is tool policy, not an engine limit.
 
-`make -C mcp match OUT=<dir> A=<a.cs>|ACMD=<cmd> B=… [ANAME= BNAME= SEED= MATCH_TIMEOUT=300]`
+`make -C mcp match OUT=<dir> A=<a.cs>|ACMD=<cmd> B=… [ANAME= BNAME= SEED= MATCH_TIMEOUT=300 DOTNET=dotnet]`
 resolves the classpath/paths (single-sourced in the Makefile, as `replay` does) and runs
 `mcp/runner/match.sh`, which:
 1. Preflights loudly (`bin/SolutionRunner.class`, engine `target/classes`, `dotnet`, and a
    whitespace-free `OUT` — the engine tokenises agent commands on spaces).
 2. Builds each `A=`/`B=` source into `OUT/{a,b}/` with a copy of `solution/solution.csproj`
-   (separate dirs, so both yield the csproj's fixed `solution.dll`). Sequential — concurrent
-   restores contend on the NuGet lock. An `ACMD=`/`BCMD=` side (the boss) skips this.
+   (separate dirs, so both yield the csproj's fixed `solution.dll`), using `$DOTNET`
+   (default `dotnet`), then writes `OUT/<side>/.built` — the marker that says the build
+   finished. Sequential — concurrent restores contend on the NuGet lock. An `ACMD=`/`BCMD=`
+   side (the boss, or a cache hit) skips this.
 3. Runs `SolutionRunner` under `timeout`, cwd = challenge dir (so `config/Boss.py` resolves),
    writing `OUT/replay.json` and extracting the sentinel-delimited JSON into `OUT/result.json`.
 
@@ -123,6 +125,44 @@ a session-scoped `mkdtemp` root, the build trees are pruned once the game ends (
 must outlive it, to stay servable), the registry keeps the last 20, and the root is removed on
 process exit.
 
+## Match build cache
+
+`web/lib/build-cache.js` keeps a compiled side reusable so a Re-run of an unchanged bot skips
+`dotnet build` entirely: on a hit `match.js` `checkout()`s the entry into the match's own
+`OUT/<side>/bin/Release/net8.0/` and passes `ACMD=dotnet <that copy>` instead of `A=<src>` — the
+same ready-made-command path the boss side uses, so `match.sh` needs no hit logic.
+
+- **Key** (sha256 over the joined material, all of it required): `CACHE_VERSION`, `BUILD_FLAGS`
+  (mirrors `match.sh`'s `dotnet build` flags — change both together; the key hashes the csproj
+  *bytes*, which is only sound while nothing is resolved at restore time — adding a
+  `PackageReference`, an `<Import>`, `Directory.Build.props`, `global.json` or `nuget.config` means
+  keying that too or bumping `CACHE_VERSION`), `dotnet --version` of
+  `$DOTNET` (memoized per process; `paths.DOTNET` is forwarded to `make match`, so the fingerprinted
+  compiler is the one that builds), sha256 of the `solution.cs` bytes, sha256 of the
+  `solution.csproj` bytes. **Content, not mtime** — `match.js` copies the source into a fresh temp
+  dir per match, so its mtime is always new. `keyFor` returns `null` (no read *and* no write) when
+  `ARENA_BUILD_CACHE=0` or the toolchain can't be identified; there is deliberately no `"unknown"`
+  fingerprint two SDKs could share.
+- **Layout**: `<ARENA_BUILD_CACHE_DIR>/<key>/` = a flat copy of the build's `bin/Release/net8.0/`
+  (dll + `runtimeconfig.json`, so `dotnet <dll>` runs). Default dir `mcp/.match-build-cache`
+  (gitignored); whitespace in it is fatal at boot (`paths.js`) since the path lands inside an agent
+  command the engine splits on spaces.
+- **Hit** requires `<key>/solution.dll` to be a readable file; a bare or half-populated entry dir is
+  a miss, and the next `store` repairs it. A hit is `utimes`-touched — the `MAX_ENTRIES` cap
+  (`build-cache.js`) evicts by last *use* — and is **copied out** (`checkout`), never referenced in
+  place: the agent command is exec'd seconds later (the other side may still be compiling), by which
+  time `prune` could have evicted the entry. The copy is owned and pruned by the match exactly like a
+  cold build, and carries no `.built` marker, so it can't be re-published as a fresh build. A copy
+  that fails (entry evicted between lookup and copy) degrades to a normal compile.
+- **Publish is atomic**: copy into `<dir>/.tmp-…`, then `rename` into place. Two concurrent reruns
+  of one source both end with a working binary (first writer's entry wins, the loser drops its
+  temp) and no reader ever sees a partial entry.
+- **Harvest** (`match.js` `harvestBuilds`) runs in `finish()` *before* the `OUT/{a,b}` prune, and in
+  `discard()` after the kill and *before* the dir is removed, so a build that finished still counts
+  when its game timed out or was discarded. It stores only when `OUT/<side>/.built` exists, so a dll
+  a build was still writing is never published.
+- `rebuild: true` (`POST /api/matches`) skips the lookup but still stores.
+
 ## On-disk state
 
 - `harness/runs/<tag>/` — the central archive store (contract in
@@ -132,6 +172,9 @@ process exit.
 - `harness/.work/<tag>/` — a run's isolated copy (created and removed by `run-one.sh`).
 - `$TMPDIR/arena-match-*/<id>/` — a match's scratch (bot sources + `replay.json`); session-scoped,
   never committed, removed on exit. Matches are the only web feature with no persisted state.
+- `mcp/.match-build-cache/<key>/` — reusable match builds (gitignored, `ARENA_BUILD_CACHE_DIR`).
+  Deliberately outlives the server process: a Re-run after a restart must not recompile. Safe to
+  delete by hand at any time (the next match rebuilds).
 - `web/data/claude-models.json` — the curated editable claude model list.
 
 All web paths are overridable via env (see web/README.md) — the seam tests use.
@@ -150,6 +193,15 @@ All web paths are overridable via env (see web/README.md) — the seam tests use
   `result.json`/`replay.json`, so no dotnet/java/engine is needed. `FAKE_MAKE_FAIL`/
   `FAKE_MAKE_SCORES` drive the failure and score paths. The real toolchain path is one opt-in
   test, `RUN_REAL_MATCH=1` (needs `make setup`).
+- Build-cache tests add two seams. `web/testkit/fake-dotnet.js` (injected via `DOTNET`) answers
+  `--version` with `FAKE_DOTNET_VERSION` (default `8.0.100`), which is what makes the cache key
+  deterministic and lets a test simulate an SDK upgrade; `build-cache.resetToolchain()` drops the
+  per-process memo so the new version is seen. `fake-make.js` also emulates `build_side`'s output
+  for every `A=`/`B=` side (`bin/Release/net8.0/solution.dll` — content derived from the source, so
+  a test can assert *which* binary was cached — plus `.built`), and `FAKE_MAKE_NO_BUILD_OUTPUT=1` is
+  the compile that produced nothing. `matchEnv()` in the match tests sets `ARENA_BUILD_CACHE=0` by
+  default so a host with a real `dotnet` can't silently turn a second match into a cache hit; the
+  cache tests opt in with `ARENA_BUILD_CACHE=1` + a per-test `ARENA_BUILD_CACHE_DIR`.
 - Replay tests reuse that fake as a stand-in ReplayServer: `FAKE_MAKE_REPLAY=<status>` makes the
   `replay` target bind `PORT` and answer with that status, then hang until killed — `200` for a
   healthy server (the concurrency tests read `FAKE_MAKE_LOG` to check every spawned child's

@@ -62,7 +62,7 @@ active and archived (reused tag) is listed once, as the active row. `tag` must m
 | Method + path | Body | Result |
 |---|---|---|
 | `GET /api/matches/sides` | — | `[{value,kind,label,versions}]` — everything playable right now; a run's `versions` is `[{id,kind,attempt,label}]` |
-| `POST /api/matches` | `{a,b,aVersion?,bVersion?,seed?}` | `201 <match>` starts a match |
+| `POST /api/matches` | `{a,b,aVersion?,bVersion?,seed?,rebuild?}` | `201 <match>` starts a match |
 | `GET /api/matches` | — | `[<match>]`, newest first |
 | `GET /api/matches/:id` | — | `<match>` |
 | `GET /api/matches/:id/stream` | — | **SSE**; events below |
@@ -75,9 +75,19 @@ uses that current source exactly as before; a run may instead select its adverti
 `"test-NNN"` or `"submit-NNN"` source snapshot. Snapshot ids never contain a path or extension.
 Built-ins accept only Latest. The source snapshot is copied to the match scratch before compilation;
 it identifies the source bytes used by this Match, not a claim about the DLL that originally played
-that test/submit attempt. `seed` must be an integer if present. Errors: `400` invalid side/version/
-seed/match id (including a snapshot on a built-in), `404` unknown run or unavailable current/snapshot
-source, `422` no baseline/boss configured.
+that test/submit attempt. `seed` must be an integer if present.
+
+A compiled side whose build inputs are unchanged is **not recompiled**: the match plays the
+cached binary from the previous build (see [architecture.md](architecture.md#match-build-cache)).
+`rebuild` is the escape hatch — `true`/`'true'`/`'1'` forces a fresh compile of both compiled
+sides (and refreshes their cache entries); omitted/`''`/`false`/`'false'`/`'0'` means reuse.
+`ARENA_BUILD_CACHE=0` disables reuse process-wide. Reuse is visible on the SSE `log` stream as
+`match: reusing cached build for <label> (<key12>)`.
+
+Errors: `400` invalid side/version/
+seed/match id (including a snapshot on a built-in) or a `rebuild` value that is not one of the
+spellings above, `404` unknown run or unavailable current/snapshot source, `422` no baseline/boss
+configured.
 
 `<match>` = `{id, a:{value,kind,label,version,versionLabel}, b:{…}, seed, status:"running"|"done"|"failed",
 startedAt, finished, winner, scores:{a,b}, failCause, summaries[], hasReplay, error}`.

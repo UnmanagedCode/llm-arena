@@ -17,6 +17,7 @@ const path = require('path')
 const pathsFn = require('./paths')
 const { HttpError } = require('./errors')
 const history = require('./history')
+const buildCache = require('./build-cache')
 
 const MAX_MATCHES = 20 // in-memory ring; evicting a match removes its temp dir
 
@@ -139,6 +140,18 @@ function evict() {
   }
 }
 
+// Publish each side's fresh build into the cache so the next match with the same
+// source can skip compiling. MUST run before the build trees are removed — by
+// finish() (the normal path) and by discard() (a killed or timed-out game still
+// completed its builds, so throwing them away would be pure waste).
+function harvestBuilds(rec) {
+  if (!rec.builds) return
+  for (const [side, b] of Object.entries(rec.builds)) {
+    if (!b.key || b.hit) continue
+    try { if (buildCache.store(b.key, path.join(rec.dir, side))) b.hit = true } catch { /* never fail a match over the cache */ }
+  }
+}
+
 function discard(id) {
   const rec = matches.get(id)
   if (!rec) return
@@ -153,6 +166,7 @@ function discard(id) {
     rec.child = null
     rec.status = 'discarded'
   }
+  harvestBuilds(rec) // after the kill, before the dir goes: a finished build still counts
   try { fs.rmSync(rec.dir, { recursive: true, force: true }) } catch { /* already gone */ }
 }
 
@@ -160,6 +174,7 @@ function start(opts = {}) {
   const P = pathsFn()
   const a = resolveSide(opts.a, opts.aVersion)
   const b = resolveSide(opts.b, opts.bVersion)
+  const rebuild = opts.rebuild === true
 
   let seed = null
   if (opts.seed != null && String(opts.seed).trim() !== '') {
@@ -174,24 +189,43 @@ function start(opts = {}) {
 
   // Materialise each compiled side's source next to the match so the Makefile
   // reads a stable file (a run's archive could be deleted mid-match).
-  const args = ['-C', P.MCP_DIR, 'match', `OUT=${dir}`]
+  const csproj = path.join(P.MCP_DIR, 'solution', 'solution.csproj')
+  const builds = {}
+  const notes = []
+  const args = ['-C', P.MCP_DIR, 'match', `OUT=${dir}`, `DOTNET=${P.DOTNET}`]
   for (const [key, side] of [['A', a], ['B', b]]) {
+    const lower = key.toLowerCase()
     if (side.cmd) {
       args.push(`${key}CMD=${side.cmd}`)
     } else {
-      const src = path.join(dir, `${key.toLowerCase()}.cs`)
+      const src = path.join(dir, `${lower}.cs`)
       fs.copyFileSync(side.src, src)
-      args.push(`${key}=${src}`)
+      // An unchanged source (same bytes, same csproj, same toolchain) already has
+      // a binary: copy it into this match's own build dir and hand match.sh the
+      // ready-made agent command instead of a source, which skips the dotnet build
+      // entirely. The copy (not a path into the cache) is what makes the command
+      // safe to exec later: the cache may evict the entry while the other side is
+      // still compiling. `rebuild` forces a fresh compile but still refreshes the
+      // entry.
+      const cacheKey = buildCache.keyFor({ src, csproj })
+      const cached = rebuild ? null : buildCache.checkout(cacheKey, path.join(dir, lower))
+      builds[lower] = { key: cacheKey, hit: Boolean(cached) }
+      if (cached) {
+        args.push(`${key}CMD=dotnet ${cached}`)
+        notes.push(`match: reusing cached build for ${side.label} (${cacheKey.slice(0, 12)})\n`)
+      } else {
+        args.push(`${key}=${src}`)
+      }
     }
     args.push(`${key}NAME=${side.label}`)
   }
   if (seed != null) args.push(`SEED=${seed}`)
 
   const rec = {
-    id, dir, status: 'running',
+    id, dir, status: 'running', builds,
     a: { value: a.value, kind: a.kind, label: a.label, version: a.version, versionLabel: a.versionLabel },
     b: { value: b.value, kind: b.kind, label: b.label, version: b.version, versionLabel: b.versionLabel },
-    seed, startedAt: new Date().toISOString(), log: [],
+    seed, startedAt: new Date().toISOString(), log: [...notes],
   }
   matches.set(id, rec)
   evict()
@@ -249,6 +283,7 @@ function finish(rec, code) {
   rec.child = null
   rec.hasReplay = fs.existsSync(path.join(rec.dir, 'replay.json'))
 
+  harvestBuilds(rec) // before the prune below removes the build trees
   for (const side of ['a', 'b']) {
     try { fs.rmSync(path.join(rec.dir, side), { recursive: true, force: true }) } catch { /* fine */ }
   }

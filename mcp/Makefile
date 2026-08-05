@@ -159,6 +159,9 @@ replay:
 # The recipe stays thin: it only resolves the paths/classpath the engine needs
 # (single-sourced here, exactly like `replay`) and hands off to match.sh.
 MATCH_TIMEOUT ?= 300
+# The compiler match.sh builds with. web/lib/build-cache.js fingerprints the same
+# binary when it keys a cached build, so both agree on what "the toolchain" is.
+DOTNET ?= dotnet
 
 .PHONY: match
 match:
@@ -166,7 +169,7 @@ match:
 	@OUT="$(abspath $(OUT))" \
 	 A="$(A)" ACMD="$(ACMD)" ANAME="$(ANAME)" \
 	 B="$(B)" BCMD="$(BCMD)" BNAME="$(BNAME)" \
-	 SEED="$(SEED)" MATCH_TIMEOUT="$(MATCH_TIMEOUT)" \
+	 SEED="$(SEED)" MATCH_TIMEOUT="$(MATCH_TIMEOUT)" DOTNET="$(DOTNET)" \
 	 CHALLENGE_DIR="$(abspath $(CHALLENGE))" \
 	 CSPROJ="$(abspath solution/solution.csproj)" \
 	 RUNNER_CP="$(abspath $(BIN_DIR)):$(abspath $(CHALLENGE))/target/classes:$(abspath $(CHALLENGE))/target/test-classes:$$(cat $(DEPS_CP) 2>/dev/null)" \

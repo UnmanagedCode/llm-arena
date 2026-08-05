@@ -10,6 +10,7 @@ const REPO = path.resolve(__dirname, '..', '..')
 const HARNESS_DIR = path.join(REPO, 'harness')
 const FAKE_CLAUDE = path.join(__dirname, 'fake-claude.js')
 const FAKE_MAKE = path.join(__dirname, 'fake-make.js')
+const FAKE_DOTNET = path.join(__dirname, 'fake-dotnet.js')
 
 function tmp(prefix = 'arena-web-') {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -23,6 +24,8 @@ function fakeMcp(root) {
   fs.mkdirSync(path.join(mcp, 'opponents'), { recursive: true })
   fs.writeFileSync(path.join(mcp, 'server.js'), '// fake arena server\n')
   fs.writeFileSync(path.join(mcp, 'baseline', 'solution.cs'), 'class Baseline {}\n')
+  // The build recipe: its bytes are part of build-cache.js's cache key.
+  fs.writeFileSync(path.join(mcp, 'solution', 'solution.csproj'), '<Project><PropertyGroup><AssemblyName>solution</AssemblyName></PropertyGroup></Project>\n')
   // Same shape as the real registry — match.js resolves the boss side from it.
   fs.writeFileSync(path.join(mcp, 'opponents', 'opponents.json'), JSON.stringify({
     opponents: { boss: 'python3 config/Boss.py' }, testAvailable: ['boss', 'self'], submitOpponent: 'boss',
@@ -73,7 +76,8 @@ function runEnv(root, extra = {}) {
 
 function clearEnv() {
   for (const k of ['HARNESS_DIR', 'MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'CLAUDE', 'PROMPT', 'RUN_ONE_CMD', 'MAKE', 'OLLAMA_URL', 'ARENA_REPLAY_PORT', 'CLAUDE_MODELS_FILE', 'OLLAMA_MODELS_FILE', 'FAKE_BLOCK', 'FAKE_DUMP_ENV', 'RESUME_SID', 'RESUME_SRC', 'MAX_BUDGET', 'STUB_OUT', 'OPENROUTER_API_KEY', 'OPENROUTER_BASE_URL', 'OPENROUTER_AUTO_COMPACT_WINDOW',
-    'FAKE_MAKE_LOG', 'FAKE_MAKE_FAIL', 'FAKE_MAKE_SCORES', 'FAKE_MAKE_HANG', 'FAKE_MAKE_REPLAY', 'FAKE_MAKE_REPLAY_LATE', 'FAKE_MAKE_REPLAY_STUBBORN', 'FAKE_MAKE_REPLAY_LINGER']) {
+    'FAKE_MAKE_LOG', 'FAKE_MAKE_FAIL', 'FAKE_MAKE_SCORES', 'FAKE_MAKE_HANG', 'FAKE_MAKE_REPLAY', 'FAKE_MAKE_REPLAY_LATE', 'FAKE_MAKE_REPLAY_STUBBORN', 'FAKE_MAKE_REPLAY_LINGER', 'FAKE_MAKE_NO_BUILD_OUTPUT',
+    'DOTNET', 'FAKE_DOTNET_VERSION', 'ARENA_BUILD_CACHE', 'ARENA_BUILD_CACHE_DIR']) {
     delete process.env[k]
   }
 }
@@ -102,4 +106,4 @@ async function waitFor(pred, { timeout = 20000, interval = 50 } = {}) {
 }
 
 // freePort is re-exported (not reimplemented) so fixtures and lib share one allocator.
-module.exports = { tmp, fakeMcp, fakePrompt, runEnv, clearEnv, seedRun, waitFor, freePort, HARNESS_DIR, FAKE_CLAUDE, FAKE_MAKE, REPO }
+module.exports = { tmp, fakeMcp, fakePrompt, runEnv, clearEnv, seedRun, waitFor, freePort, HARNESS_DIR, FAKE_CLAUDE, FAKE_MAKE, FAKE_DOTNET, REPO }

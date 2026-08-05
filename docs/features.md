@@ -43,7 +43,11 @@ Start it with `make web` (default http://localhost:8930). Tabs:
   highlighted, `failCause`, the last referee summaries, and the streamed build/game output;
   **Watch replay ▶** opens the game in the viewer, **Re-run** replays the same two bot/version
   selections + seed (reproduces the same game only when a seed was given; without one a new random
-  game is played), **Discard** drops it.
+  game is played), **Discard** drops it. A Re-run **does not recompile a bot whose source hasn't
+  changed** — it plays the binary the previous match built (the log says
+  `reusing cached build for <bot>`), so it starts playing in seconds. A changed source, a changed
+  csproj or a new .NET SDK compiles as usual; `POST /api/matches` with `rebuild: true` (or
+  `ARENA_BUILD_CACHE=0`) forces a fresh compile.
 - **Replays** — launch any replay (archived or from a live run, or a match) in the CodinGame
   viewer (iframed). One at a time: starting another replaces the running one (waiting out the
   previous server first, so the viewer never shows the replay you just left), and two starts

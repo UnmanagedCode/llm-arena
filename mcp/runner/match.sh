@@ -17,6 +17,8 @@
 #                  commands like "python3 config/Boss.py" resolve)
 #   CSPROJ         mcp/solution/solution.csproj — the build recipe for a bot
 #   RUNNER_CP      bin/ + the challenge classpath
+#   DOTNET         the dotnet binary (default "dotnet"); web/lib/build-cache.js
+#                  fingerprints this same binary when keying a cached build
 #
 # Writes OUT/result.json (the SolutionRunner JSON) and OUT/replay.json.
 set -euo pipefail
@@ -29,6 +31,7 @@ ANAME="${ANAME:-A}"
 BNAME="${BNAME:-B}"
 SEED="${SEED:-}"
 MATCH_TIMEOUT="${MATCH_TIMEOUT:-300}"
+DOTNET="${DOTNET:-dotnet}"
 
 die() { echo "match: $*" >&2; exit 1; }
 
@@ -43,7 +46,7 @@ bin_dir="${RUNNER_CP%%:*}"
 [ -f "$bin_dir/SolutionRunner.class" ] || die "$bin_dir/SolutionRunner.class missing — run 'make build' in mcp/"
 [ -d "$CHALLENGE_DIR/target/classes" ] || die "the challenge engine is not built ($CHALLENGE_DIR/target/classes missing) — run 'make bootstrap' in mcp/"
 [ -f "$CSPROJ" ] || die "no csproj at $CSPROJ"
-command -v dotnet >/dev/null 2>&1 || die "the .NET SDK (dotnet) is not on PATH — run 'make bootstrap' in mcp/"
+command -v "$DOTNET" >/dev/null 2>&1 || die "the .NET SDK ($DOTNET) is not on PATH — run 'make bootstrap' in mcp/"
 
 mkdir -p "$OUT"
 
@@ -58,7 +61,12 @@ build_side() {
   cp "$CSPROJ" "$dir/solution.csproj"
   # Sequential builds on purpose: two concurrent restores contend on the shared
   # NuGet package lock.
-  dotnet build -c Release --nologo "$dir/solution.csproj" >&2
+  # These flags are part of web/lib/build-cache.js's cache key (BUILD_FLAGS) —
+  # change them there too, or a cached dll outlives the recipe that produced it.
+  "$DOTNET" build -c Release --nologo "$dir/solution.csproj" >&2
+  # "this build finished": the caller may harvest bin/ for its build cache while
+  # killing the match, and must not copy a dll a build was still writing.
+  : >"$dir/.built"
   echo "dotnet $dir/bin/Release/net8.0/solution.dll"
 }
 

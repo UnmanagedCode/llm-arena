@@ -21,6 +21,9 @@
 //                   its handler yet) outliving the signal that superseded it, coming up
 //                   serving anyway. It exits on the NEXT SIGTERM, so it survives unless
 //                   whoever spawned it reaps it after the probe.
+//   FAKE_MAKE_NO_BUILD_OUTPUT  a "build" that produces nothing: skip the per-side
+//                   bin/ output below, so there is nothing for the caller's build
+//                   cache to harvest (a failed compile).
 //   FAKE_MAKE_REPLAY_LINGER  <ms> keep serving for <ms> after SIGTERM, then exit — a JVM
 //                   that does not release its port the instant it is signalled. The reply
 //                   body names the REPLAY file, so a test can tell WHICH replay a port is
@@ -67,6 +70,25 @@ console.log(`fake-make: match OUT=${vars.OUT}`)
 if (process.env.FAKE_MAKE_FAIL) {
   console.error('fake-make: boom')
   process.exit(2)
+}
+
+// Emulate what match.sh's build_side leaves on disk for a compiled side (A=/B=):
+// the Release output plus the ".built" marker it writes only after dotnet succeeds.
+// The dll's content is derived from the source so a test can assert WHICH binary
+// was cached. A side given as ACMD=/BCMD= builds nothing — including the cache-hit
+// case, where the command names an already-built dll.
+if (!process.env.FAKE_MAKE_NO_BUILD_OUTPUT) {
+  for (const [key, side] of [['A', 'a'], ['B', 'b']]) {
+    const src = vars[key]
+    if (!src) continue
+    const dir = path.join(vars.OUT, side)
+    const out = path.join(dir, 'bin', 'Release', 'net8.0')
+    fs.mkdirSync(out, { recursive: true })
+    fs.writeFileSync(path.join(out, 'solution.dll'), `dll of ${fs.readFileSync(src, 'utf8')}`)
+    fs.writeFileSync(path.join(out, 'solution.runtimeconfig.json'), '{"runtimeOptions":{}}')
+    fs.writeFileSync(path.join(dir, '.built'), '')
+    console.log(`fake-make: built ${side} from ${path.basename(src)}`)
+  }
 }
 
 // Hang forever (until killed): record our pid so the test can assert the child
