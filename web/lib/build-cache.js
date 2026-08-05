@@ -36,7 +36,10 @@ const DLL = 'solution.dll'
 // writing. The marker makes "this build finished" explicit instead of inferred.
 const BUILT_MARKER = '.built'
 
-const MAX_ENTRIES = 20 // LRU by entry mtime; lookup() touches a hit
+// LRU by entry mtime; lookup() touches a hit. Sized for the ELO Arena, whose pool
+// can hold far more than a couple dozen distinct bot sources — at 20 the cache
+// thrashed and recompiled bots it should have been reusing.
+const MAX_ENTRIES = 256
 
 let toolchainMemo // { dotnet, id } — one `dotnet --version` per process
 let tmpSeq = 0

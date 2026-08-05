@@ -302,8 +302,9 @@ boss, so the hit path needed **no** build-system change.
   permanently empty while looking correct — the entry write silently finds no dll.
 - **A hit is copied out of the cache, never pointed at.** `ACMD` is a command the engine execs
   *later* — after the other side's `dotnet build`, which takes seconds — so an entry referenced in
-  place can be evicted by `prune` under a running match (20 stores in that window is enough: the
-  `MAX_MATCHES=20` ring bounds *matches*, not stores). `checkout()` copies the entry into the
+  place can be evicted by `prune` under a running match (`MAX_ENTRIES` stores in that window is
+  enough — 256 today, but nothing bounds stores: the `MAX_MATCHES=20` ring bounds *matches*, and an
+  arena replays that ring's slots indefinitely). `checkout()` copies the entry into the
   match's own `OUT/<side>/bin/Release/net8.0/`, giving the match the same ownership a cold build
   has; the copy carries no `.built` marker, so it can never be re-published as a fresh build. This
   never served a *wrong* binary — it failed a match that should have succeeded.

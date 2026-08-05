@@ -81,8 +81,8 @@ Start it with `make web` (default http://localhost:8930). Tabs:
     the Match tab's ring on purpose, so a running arena adds only ~2 entries there rather than one
     per game. That ring is *shared* and capped, though, so a nearly-full Match tab will still lose
     its oldest **finished** matches while the arena runs — a match that is still *running* is never
-    evicted. Separately, the build cache holds `build-cache.MAX_ENTRIES` entries, so a pool with
-    more distinct sources than that will recompile as entries are evicted.
+    evicted. Separately, the build cache holds `build-cache.MAX_ENTRIES` entries (256), so only a
+    pool with more distinct sources than that recompiles as entries are evicted.
 - **Replays** — launch any replay (archived or from a live run, or a match) in the CodinGame
   viewer (iframed). One at a time: starting another replaces the running one (waiting out the
   previous server first, so the viewer never shows the replay you just left), and two starts
