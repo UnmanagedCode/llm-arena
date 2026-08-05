@@ -320,6 +320,8 @@ function clearDetail(tag) {
   $('#detail-solution').textContent = ''
   $('#detail-msg').textContent = 'Loading…'
   $('#detail-msg').className = 'msg'
+  $('#resume-budget').value = ''
+  $('#resume-tag').value = ''
   $('#replay-frame').hidden = true
   $('#replay-frame').removeAttribute('src')
   $('#replay-hint').hidden = false
@@ -339,6 +341,8 @@ async function showDetail(tag) {
   $('#detail-tag').textContent = tag
   $('#detail-meta').textContent = JSON.stringify(d, null, 2)
   $('#detail-msg').textContent = ''
+  // Prefill the resume cap with what this run ran under (blank → server inherits it).
+  $('#resume-budget').value = d.max_budget != null ? d.max_budget : ''
   // replays
   $('#detail-replays').innerHTML = d.replays.length
     ? d.replays.map((f) => `<li data-file="${esc(f)}"><span>${esc(f)}</span><button class="link">view ▶</button></li>`).join('')
@@ -409,9 +413,14 @@ $('#delete-run').addEventListener('click', async () => {
 })
 $('#resume-run').addEventListener('click', async () => {
   const msg = $('#detail-msg')
+  // Omit blanks: the server owns the defaults (budget inherited from the source
+  // run's meta, tag derived as <base>-r<N>).
+  const body = {}
+  if ($('#resume-budget').value !== '') body.maxBudget = $('#resume-budget').value
+  if ($('#resume-tag').value.trim() !== '') body.tag = $('#resume-tag').value.trim()
   try {
-    const r = await api(`/api/runs/${encodeURIComponent(detailTag)}/resume`, { method: 'POST', body: {} })
-    msg.textContent = `Resuming ${r.tag}…`; msg.className = 'msg ok'
+    const r = await api(`/api/runs/${encodeURIComponent(detailTag)}/resume`, { method: 'POST', body })
+    msg.textContent = `Resuming ${detailTag} as ${r.tag}…`; msg.className = 'msg ok'
     showTab('live'); selectRun(r.tag)
   } catch (e) { msg.textContent = e.message; msg.className = 'msg err' }
 })

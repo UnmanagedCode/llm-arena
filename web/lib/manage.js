@@ -1,6 +1,7 @@
 // Run-management + build actions that shell out to the existing Makefiles
 // (single source of truth for those operations):
-//   resume  → start a resume run (run-one.sh restores into the ISOLATED copy)
+//   resume  → start a resume run under a NEW tag (run-one.sh restores the source
+//             archive into the ISOLATED copy; the source archive is never written)
 //   promote → make -C harness promote NAME=<tag>  (→ mcp restore, shared tree)
 //   reset   → make -C mcp reset                    (shared tree, baseline)
 //   build   → make -C mcp <target>                 (rebuild artifacts)
@@ -12,19 +13,53 @@ const { HttpError } = require('./errors')
 const history = require('./history')
 const runs = require('./runs')
 
-// Resume an archived run. Defaults model/backend from its meta; run-one.sh reads
-// the archived .session-id and restores the archive into .work/<tag>/.
+// Resume an archived run into a NEW run record. The source archive is read-only:
+// run-one.sh hydrates .work/<newTag>/ from RUNS_DIR/<tag> (RESUME_SRC) and archives
+// to RUNS_DIR/<newTag>, so the run being resumed survives intact. Defaults
+// model/backend/maxBudget from the source meta; opts.tag names the new run
+// explicitly (rejected on collision), otherwise a free `-r<N>` suffix is derived.
 function resume(tag, opts = {}) {
   const meta = history.get(tag) // 404s if absent
   const sid = readSessionId(tag)
   if (!sid) throw new HttpError(422, `run '${tag}' has no .session-id to resume`)
+  const newTag = opts.tag ? claimTag(opts.tag) : nextResumeTag(tag)
+  const maxBudget = opts.maxBudget != null && opts.maxBudget !== ''
+    ? opts.maxBudget
+    : (Number.isFinite(meta.max_budget) ? meta.max_budget : undefined)
   return runs.start({
-    tag,
+    tag: newTag,
     model: opts.model || meta.model,
     backend: opts.backend || meta.backend || 'claude',
-    maxBudget: opts.maxBudget,
+    maxBudget,
     resumeSid: sid,
+    resumeSrc: history.safeTag(tag),
   })
+}
+
+// A tag is free when no archive dir and no live run holds it — the archive would
+// otherwise be overwritten by run-one.sh's archive step.
+function tagTaken(tag) {
+  const rec = runs.get(tag)
+  return history.hasRun(tag) || !!(rec && rec.status === 'running')
+}
+
+function claimTag(tag) {
+  const t = history.safeTag(tag)
+  if (tagTaken(t)) throw new HttpError(400, `run '${t}' already exists; pick another tag`)
+  return t
+}
+
+const RESUME_SUFFIX = /-r\d+$/
+
+// x → x-r2, x-r2 → x-r3 (chained resumes stay siblings of the base tag rather
+// than growing x-r2-r2), skipping any generation that is already taken.
+function nextResumeTag(tag) {
+  const base = history.safeTag(tag).replace(RESUME_SUFFIX, '')
+  for (let n = 2; n < 1000; n += 1) {
+    const candidate = `${base}-r${n}`
+    if (!tagTaken(candidate)) return candidate
+  }
+  throw new HttpError(409, `no free resume tag for '${tag}'`)
 }
 
 function readSessionId(tag) {

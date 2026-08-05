@@ -77,8 +77,9 @@ function subtractSeconds(iso, s) {
 }
 
 // Assemble the full run-metadata object. Launcher-supplied fields (tag/model/
-// backend/started/finished) win over transcript-derived ones; `started` is
-// derived from finished − duration when not supplied and duration is known.
+// backend/started/finished/maxBudget/resumedFrom) win over transcript-derived
+// ones; `started` is derived from finished − duration when not supplied and
+// duration is known. `resumedFrom` is the archive tag a resume continued from.
 function buildMeta(opts = {}) {
   const t = parseTranscript(opts.transcript)
   const finished = opts.finished || null
@@ -101,7 +102,17 @@ function buildMeta(opts = {}) {
     submits: t.submits,
     counters: readCounters(opts.countersPath),
     session_id: t.session_id,
+    max_budget: numberOrNull(opts.maxBudget),
+    resumed_from: opts.resumedFrom || null,
   }
+}
+
+// USD cap the run was launched with. Empty/absent/non-numeric → null (uncapped or
+// unknown); a resume reads this back to reuse the source run's cap by default.
+function numberOrNull(v) {
+  if (v == null || v === '') return null
+  const n = Number(v)
+  return Number.isFinite(n) ? n : null
 }
 
 // Render the human-readable meta.txt body from a meta object.
@@ -119,6 +130,8 @@ function renderText(meta) {
   if (meta.tests.count) out.push(`tests (${meta.tests.count}), last: ${meta.tests.last}`)
   if (meta.submits.count) out.push(`submits (${meta.submits.count}): ${meta.submits.scores.join('  ||  ')}`)
   if (meta.counters) out.push(`counters: ${JSON.stringify(meta.counters)}`)
+  if (meta.max_budget != null) out.push(`max_budget: ${meta.max_budget}`)
+  if (meta.resumed_from) out.push(`resumed from: ${meta.resumed_from}`)
   if (meta.session_id) out.push(`session: ${meta.session_id}`)
   return out.join('\n') + '\n'
 }

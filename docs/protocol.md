@@ -15,7 +15,7 @@ replay failed, `500` otherwise).
 | `POST /api/runs` | `{backend,model,tag,maxBudget?,testLimit?,submitLimit?}` | `201 {tag,status,...}` starts a run |
 | `GET /api/runs/active` | — | `[{tag,model,backend,status,...}]` |
 | `POST /api/runs/:tag/cancel` | — | `{tag,status:"cancelling"}` (kills the process group) |
-| `POST /api/runs/:tag/resume` | `{model?,backend?,maxBudget?}` | `201 {tag,...}` resume (restores archive into the isolated copy) |
+| `POST /api/runs/:tag/resume` | `{model?,backend?,maxBudget?,tag?}` | `201 {tag,resumedFrom,...}` resumes `:tag` into a **new** run (see below) |
 | `GET /api/runs/:tag/stream` | — | **SSE**; events below |
 
 `GET /api/runs/:tag/stream` SSE events:
@@ -24,6 +24,18 @@ replay failed, `500` otherwise).
 - `log` `"<text>"` — run-one.sh progress lines
 - `status` `"running"|"done"|"cancelled"|"failed"`
 - `end` `{status}` — stream closing
+
+`POST /api/runs/:tag/resume` — `:tag` is the run to continue, and is **never written**. The new run
+is a separate archive under a separate tag:
+- `tag` (body, optional) names the new run; `400` if it matches an existing `runs/<tag>` dir or a
+  live run. Omitted → first free `<base>-r<N>` for N ≥ 2, where `<base>` is `:tag` minus a trailing
+  `-r<N>` (so `x` → `x-r2`, `x-r2` → `x-r3`).
+- `maxBudget` (body, optional) is the new USD cap. Omitted → the source run's `meta.max_budget`;
+  absent there (older runs) → `run-one.sh`'s default.
+- `model`/`backend` default from the source run's `meta.json`.
+- `422` when the source archive has no `.session-id`; `404` when there is no such archived run.
+- The response record carries `resumedFrom: ":tag"`; the new run's `meta.json` records
+  `resumed_from` and `max_budget`.
 
 Transcript block shapes (from `harness/render-transcript.js`): `session-start`, `thinking`,
 `assistant-text`, `user-text`, `tool-call {name,input}`, `tool-result {name,isError,body,score?}`,

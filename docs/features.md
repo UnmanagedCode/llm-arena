@@ -27,8 +27,12 @@ Start it with `make web` (default http://localhost:8930). Tabs:
   solution.cs; any replay without its snapshot shows an explicit unavailable state, never a
   misleading fallback. For a live run the detail lists its replays so far and the streaming
   transcript lives in the Live tab.
-- **Run management** (from a run's detail) — **Resume** (continues the session in a fresh
-  isolated copy), **Promote** (restore the archive into the shared `mcp/` working tree),
+- **Run management** (from a run's detail) — **Resume into a new run** (continues the session in a
+  fresh isolated copy under a **new tag**, leaving the run you resumed untouched; takes a new
+  `MAX_BUDGET`, prefilled with the source run's cap, and an optional new tag that defaults to
+  `<tag>-r2`/`-r3`/… — a tag already in use is rejected). The resumed run appears as its own
+  History entry, whose meta shows `resumed_from` and the `max_budget` it ran under.
+  **Promote** (restore the archive into the shared `mcp/` working tree),
   **Delete** (with confirmation). Working-tree **Reset** lives on Build/Status.
 - **Match** — play two bots **head-to-head** in one real game. Each side independently picks
   a bot (any run with a `solution.cs`, archived or still running; the pristine `baseline`; or the

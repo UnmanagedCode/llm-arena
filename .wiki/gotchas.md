@@ -65,4 +65,14 @@ var analogous to `ARENA_CHALLENGE_DIR`) since none exists today.
 are excluded by `mcp/.gitignore` / `harness/.gitignore`, but a full filesystem copy (rsync/cp)
 carries them over anyway since gitignore only affects what git tracks, not what exists on disk.
 If you need a truly "fresh" counter state, `make -C mcp reset` clears it explicitly — a raw copy
-alone will not.
+alone will not. A resume restores the source run's `.counters.json`, so USD budget resets per
+invocation while test/submit call budgets carry over (`harness/resume-prompt.md` tells the model so).
+
+## `MAX_BUDGET=` (empty) means uncapped, unset means 10
+
+`harness/run-one.sh` uses `${MAX_BUDGET-10}` (no colon), so an explicitly-empty value survives and
+drops `--max-budget-usd` entirely — an uncapped run. Only an *unset* var defaults to 10.
+`run-parallel.sh` and `harness/Makefile` use `:-` / `?=`, where empty also means 10. The cap a run
+launched with is recorded as `meta.max_budget` (`null` = uncapped/unknown); `web/lib/runs.js` only
+sets `MAX_BUDGET` when the caller passed a non-empty value, so omitting it means "harness default",
+not "uncapped".

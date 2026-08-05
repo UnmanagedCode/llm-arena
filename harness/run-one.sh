@@ -22,8 +22,11 @@
 #   ARENA_SUBMIT_LIMIT max submit calls         (default 5)
 #   CLAUDE             claude binary path       (auto-resolved if empty)
 #   STARTED            ISO-8601 UTC start       (default: now)
-#   RESUME_SID         if set → resume this session id, restoring the run's
-#                      archive INTO the isolated copy (never the shared mcp tree)
+#   RESUME_SID         if set → resume this session id, restoring an archived
+#                      run INTO the isolated copy (never the shared mcp tree)
+#   RESUME_SRC         archive tag to restore session state FROM (default TAG).
+#                      Read-only: set it to resume into a fresh TAG so the source
+#                      run's archive survives (archive() rewrites RUNS_DIR/TAG).
 #   PROMPT             prompt file              (default start-prompt.md, or
 #                      resume-prompt.md when resuming)
 #   MCP_SRC            mcp source to copy       (default ../mcp)
@@ -49,6 +52,7 @@ RUNS_DIR="${RUNS_DIR:-runs}"
 WORK_ROOT="${WORK_ROOT:-.work}"
 CLAUDE="${CLAUDE:-$(command -v claude 2>/dev/null || ls /home/node/.vscode-server/extensions/anthropic.claude-code-*/resources/native-binary/claude 2>/dev/null | sort -V | tail -1)}"
 RESUME_SID="${RESUME_SID:-}"
+RESUME_SRC="${RESUME_SRC:-$TAG}"
 STARTED="${STARTED:-$(date -u +%Y-%m-%dT%H:%M:%SZ)}"
 
 case "$BACKEND" in claude|ollama|openrouter) ;; *) echo "unknown backend '$BACKEND' (use claude|ollama|openrouter)"; exit 2;; esac
@@ -93,8 +97,13 @@ archive() {
   node render-transcript.js "$dest/transcript.jsonl" "$dest/transcript.md" >/dev/null 2>&1 \
     || echo "[$TAG] WARNING: transcript.md render failed"
   cp "$PROMPT" "$dest/prompt.md" 2>/dev/null
+  # Record the cap this run ran under (empty = uncapped → null) and, for a resume,
+  # which archived run it continued from.
+  local meta_flags=(--max-budget "$MAX_BUDGET")
+  [ -n "$RESUME_SID" ] && meta_flags+=(--resumed-from "$RESUME_SRC")
   node write-meta.js "$LOG" "$dest" --tag "$TAG" --model "$MODEL" --backend "$BACKEND" \
-    --started "$STARTED" --finished "$finished" --counters "$dest/.counters.json"
+    --started "$STARTED" --finished "$finished" --counters "$dest/.counters.json" \
+    "${meta_flags[@]}"
   rm -rf "$w"
 }
 trap 'archive' EXIT
@@ -107,9 +116,11 @@ rsync -a --exclude 'replays/' --exclude 'runs/' --exclude '.counters.json' \
       --exclude 'test.std*.txt' --exclude '.git/' --exclude '.work/' "$MCP_SRC/" "$w/"
 
 if [ -n "$RESUME_SID" ]; then
-  # Restore the run's archive INTO the isolated copy so a resume never stomps
-  # concurrent runs or the shared mcp working tree (promote/reset are separate).
-  src="$RUNS_DIR/$TAG"
+  # Restore RESUME_SRC's archive INTO the isolated copy so a resume never stomps
+  # concurrent runs, the source archive, or the shared mcp working tree
+  # (promote/reset are separate).
+  src="$RUNS_DIR/$RESUME_SRC"
+  [ -d "$src" ] || echo "[$TAG] warn: resume source '$src' missing; starting from the pristine copy"
   [ -f "$src/solution.cs" ] && cp "$src/solution.cs" "$w/solution/solution.cs"
   rm -rf "$w/replays"
   [ -d "$src/replays" ] && cp -r "$src/replays" "$w/replays"

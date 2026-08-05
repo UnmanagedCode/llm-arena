@@ -92,6 +92,12 @@ function synthesizeActiveRow(a) {
   }
 }
 
+// Does an archive dir exist for this tag? (Cheaper than get() and true even for a
+// dir with no/corrupt meta.json — callers use it to avoid clobbering an archive.)
+function hasRun(tag) {
+  return fs.existsSync(runDir(tag))
+}
+
 function readMeta(tag) {
   const p = path.join(runDir(tag), 'meta.json') // runDir validates tag; let that throw
   try {
@@ -217,7 +223,7 @@ function remove(tag) {
 }
 
 module.exports = {
-  list, get, readMeta, listReplays, replayPath, replaySourcePath, readReplaySource,
+  list, get, readMeta, hasRun, listReplays, replayPath, replaySourcePath, readReplaySource,
   solutionPath, readSolution,
   listSolutionSnapshots, solutionSnapshotPath, parseSolutionSnapshot,
   transcriptBlocks, remove, safeTag,
