@@ -5,16 +5,20 @@ const { test, afterEach } = require('node:test')
 const assert = require('node:assert')
 const fs = require('fs')
 const path = require('path')
-const { tmp, clearEnv, seedRun, fakeMcp, freePort, waitFor, FAKE_MAKE, REPO } = require('../testkit/helpers')
+const { tmp, clearEnv, seedRun, fakeMcp, freePort, waitFor, FAKE_MAKE, FAKE_DOTNET, REPO } = require('../testkit/helpers')
 
 afterEach(() => {
   try { require('../lib/replay').stop() } catch { /* */ }
   require('../lib/match').reset()
   require('../lib/runs').reset()
+  require('../lib/build-cache').resetToolchain()
   clearEnv()
 })
 
 // Env for a match against the fake make + a fake mcp tree (baseline + opponents).
+// Build caching is OFF by default so a host that happens to have a real dotnet
+// cannot turn a second match into a cache hit; the tests below that exercise the
+// cache opt in via cacheEnv().
 function matchEnv(root, extra = {}) {
   const runsDir = path.join(root, 'runs')
   Object.assign(process.env, {
@@ -22,12 +26,24 @@ function matchEnv(root, extra = {}) {
     MCP_DIR: fakeMcp(root),
     MAKE: FAKE_MAKE,
     WORK_ROOT: path.join(root, 'work'),
+    ARENA_BUILD_CACHE: '0',
     ...extra,
   })
   return runsDir
 }
 
+// Same, with the build cache enabled against a fake dotnet (so the toolchain
+// fingerprint is deterministic) and a per-test cache dir.
+function cacheEnv(root, extra = {}) {
+  const cacheDir = path.join(root, 'bcache')
+  const runsDir = matchEnv(root, { ARENA_BUILD_CACHE: '1', DOTNET: FAKE_DOTNET, ARENA_BUILD_CACHE_DIR: cacheDir, ...extra })
+  require('../lib/build-cache').resetToolchain()
+  return { runsDir, cacheDir }
+}
+
 const settled = (match, id) => waitFor(() => match.get(id).status !== 'running', { timeout: 10000 })
+const lastVars = (logPath) => JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').pop()).vars
+const entries = (dir) => { try { return fs.readdirSync(dir).sort() } catch { return [] } }
 
 test('sides() lists the built-ins plus every run that has a bot', () => {
   const root = tmp()
@@ -271,6 +287,171 @@ test('replay.startMatch serves a match replay through the same one-at-a-time ser
   replay.stop()
 
   await assert.rejects(() => replay.startMatch('m-nope'), /no match/)
+})
+
+// --- build cache: a re-run must not recompile an unchanged bot ---------------
+
+test('an unchanged bot is not recompiled: the re-run plays the cached build', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const { runsDir, cacheDir } = cacheEnv(root, { FAKE_MAKE_LOG: logPath })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const match = require('../lib/match')
+
+  const cold = match.start({ a: 'run:alpha', b: 'boss', seed: '7' })
+  await settled(match, cold.id)
+  const first = lastVars(logPath)
+  assert.ok(first.A && first.A.endsWith('a.cs'), 'first-ever build compiles from source')
+  assert.equal(first.ACMD, undefined)
+  assert.equal(first.DOTNET, FAKE_DOTNET, 'the compiler is forwarded to make, so both sides agree on the toolchain')
+
+  const [key] = entries(cacheDir)
+  assert.match(key, /^[0-9a-f]{64}$/, 'the finished build was published')
+  assert.equal(fs.readFileSync(path.join(cacheDir, key, 'solution.dll'), 'utf8'), 'dll of class Alpha{}')
+
+  // The Match tab's Re-run: same sides, same version.
+  const rerun = match.start({ a: cold.a.value, aVersion: cold.a.version, b: cold.b.value, seed: cold.seed })
+  await settled(match, rerun.id)
+  const second = lastVars(logPath)
+  assert.equal(second.ACMD, `dotnet ${path.join(cacheDir, key, 'solution.dll')}`, 'the re-run plays the cached dll')
+  assert.equal(second.A, undefined, 'no source is handed to the build step at all')
+  assert.match(match.logOf(rerun.id), /reusing cached build for alpha/)
+})
+
+test('the finished build is harvested before the build trees are pruned', async () => {
+  const root = tmp()
+  const { runsDir, cacheDir } = cacheEnv(root)
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const match = require('../lib/match')
+
+  const m = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, m.id)
+
+  const dir = path.dirname(match.replayPath(m.id))
+  assert.equal(fs.existsSync(path.join(dir, 'a')), false, 'the build tree is still pruned')
+  const [key] = entries(cacheDir)
+  assert.ok(key && fs.existsSync(path.join(cacheDir, key, 'solution.dll')), 'the build was saved before it was deleted')
+})
+
+test('editing the bot forces a recompile', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const { runsDir, cacheDir } = cacheEnv(root, { FAKE_MAKE_LOG: logPath })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const match = require('../lib/match')
+
+  const cold = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, cold.id)
+  const firstKey = entries(cacheDir)[0]
+
+  fs.writeFileSync(path.join(runsDir, 'alpha', 'solution.cs'), 'class AlphaImproved{}')
+  const next = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, next.id)
+  const vars = lastVars(logPath)
+  assert.equal(fs.readFileSync(vars.A, 'utf8'), 'class AlphaImproved{}', 'new bytes must be compiled')
+  assert.equal(vars.ACMD, undefined)
+  assert.equal(match.logOf(next.id).includes('reusing cached build'), false)
+
+  const both = entries(cacheDir)
+  assert.equal(both.length, 2, 'the new build is a separate entry')
+  assert.ok(both.includes(firstKey), 'the old build is still reusable')
+})
+
+test('a build that produced no binary caches nothing', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const { runsDir, cacheDir } = cacheEnv(root, { FAKE_MAKE_LOG: logPath, FAKE_MAKE_NO_BUILD_OUTPUT: '1' })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const match = require('../lib/match')
+
+  const first = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, first.id)
+  assert.deepEqual(entries(cacheDir), [], 'nothing to publish')
+
+  const second = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, second.id)
+  assert.ok(lastVars(logPath).A, 'the next match must still compile')
+})
+
+test('a discarded match still contributes the build it finished', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const pidFile = path.join(root, 'child.pid')
+  const { runsDir, cacheDir } = cacheEnv(root, { FAKE_MAKE_LOG: logPath, FAKE_MAKE_HANG: pidFile })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const match = require('../lib/match')
+
+  const hung = match.start({ a: 'run:alpha', b: 'boss' })
+  await waitFor(() => fs.existsSync(pidFile), { timeout: 5000 }) // builds done, game hanging
+  match.remove(hung.id)
+  const [key] = entries(cacheDir)
+  assert.ok(key, 'a completed build survives a discarded game')
+
+  delete process.env.FAKE_MAKE_HANG
+  const next = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, next.id)
+  assert.equal(lastVars(logPath).ACMD, `dotnet ${path.join(cacheDir, key, 'solution.dll')}`)
+})
+
+test('rebuild:true recompiles despite a warm cache, and still refreshes the entry', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const { runsDir, cacheDir } = cacheEnv(root, { FAKE_MAKE_LOG: logPath })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const match = require('../lib/match')
+
+  const cold = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, cold.id)
+  const [key] = entries(cacheDir)
+  assert.ok(key)
+
+  // The escape hatch: a usable entry exists and is deliberately ignored.
+  const forced = match.start({ a: 'run:alpha', b: 'boss', rebuild: true })
+  await settled(match, forced.id)
+  assert.ok(lastVars(logPath).A, 'rebuild must compile even on a hit')
+  assert.equal(lastVars(logPath).ACMD, undefined)
+
+  // A forced rebuild still repopulates, so a lost entry is repaired by using it.
+  fs.rmSync(path.join(cacheDir, key), { recursive: true, force: true })
+  const repair = match.start({ a: 'run:alpha', b: 'boss', rebuild: true })
+  await settled(match, repair.id)
+  assert.deepEqual(entries(cacheDir), [key], 'the forced build was published')
+
+  const reuse = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, reuse.id)
+  assert.equal(lastVars(logPath).ACMD, `dotnet ${path.join(cacheDir, key, 'solution.dll')}`)
+})
+
+test('ARENA_BUILD_CACHE=0 neither reuses nor writes', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const cacheDir = path.join(root, 'bcache')
+  const runsDir = matchEnv(root, {
+    FAKE_MAKE_LOG: logPath, DOTNET: FAKE_DOTNET, ARENA_BUILD_CACHE: '0', ARENA_BUILD_CACHE_DIR: cacheDir,
+  })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const match = require('../lib/match')
+
+  for (const _ of [1, 2]) {
+    const m = match.start({ a: 'run:alpha', b: 'boss' })
+    await settled(match, m.id)
+    assert.ok(lastVars(logPath).A, 'every match compiles when caching is off')
+    assert.equal(lastVars(logPath).ACMD, undefined)
+  }
+  assert.deepEqual(entries(cacheDir), [], 'nothing is written when caching is off')
+})
+
+test('a command side (boss) is never cached', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const { runsDir, cacheDir } = cacheEnv(root, { FAKE_MAKE_LOG: logPath })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const match = require('../lib/match')
+
+  const m = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, m.id)
+  assert.equal(lastVars(logPath).BCMD, 'python3 config/Boss.py', 'the boss command is forwarded untouched')
+  assert.equal(entries(cacheDir).length, 1, 'only the compiled side produced an entry')
 })
 
 // Real toolchain: compiles the checked-in baseline twice and plays a real game.

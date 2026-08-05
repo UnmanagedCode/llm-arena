@@ -25,6 +25,21 @@ function replayPort() {
   return n
 }
 
+// Where match builds are cached for reuse (build-cache.js). A cached dll path is
+// substituted into an agent command, and the engine tokenises those on whitespace
+// (mcp/runner/match.sh guards OUT the same way), so a path containing whitespace
+// would silently produce a mis-split command. Rejected loudly HERE — because
+// server.js resolves config before listen(), a bad value is fatal at boot rather
+// than a surprise on the first match.
+function buildCacheDir(mcpDir) {
+  const raw = process.env.ARENA_BUILD_CACHE_DIR
+  const dir = raw ? path.resolve(raw) : path.join(mcpDir, '.match-build-cache')
+  if (/\s/.test(dir)) {
+    throw new HttpError(500, `ARENA_BUILD_CACHE_DIR must not contain whitespace (the engine splits agent commands on spaces): '${dir}'`)
+  }
+  return dir
+}
+
 module.exports = function paths() {
   const HARNESS_DIR = process.env.HARNESS_DIR || path.join(REPO, 'harness')
   const MCP_DIR = process.env.MCP_DIR || path.join(REPO, 'mcp')
@@ -39,6 +54,11 @@ module.exports = function paths() {
     WORK_ROOT: process.env.WORK_ROOT || path.join(HARNESS_DIR, '.work'),
     RUN_ONE: process.env.RUN_ONE_CMD || path.join(HARNESS_DIR, 'run-one.sh'),
     MAKE: process.env.MAKE || 'make',
+    // Forwarded to `make match` so the compiler fingerprinted by build-cache.js is
+    // the one match.sh actually runs.
+    DOTNET: process.env.DOTNET || 'dotnet',
+    BUILD_CACHE: process.env.ARENA_BUILD_CACHE !== '0', // '0' disables reuse AND writes
+    BUILD_CACHE_DIR: buildCacheDir(MCP_DIR),
     CLAUDE: process.env.CLAUDE || '',
     OLLAMA_URL: process.env.OLLAMA_URL || 'http://localhost:11434',
     REPLAY_PORT: replayPort(), // see above: explicit override, or null → replay.js allocates

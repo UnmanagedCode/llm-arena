@@ -72,6 +72,7 @@ source of truth for isolation, archiving, and meta.
 | `lib/replay.js` | Replay-server lifecycle via `make -C mcp replay` (one at a time, launches serialized); `routes/replay-proxy.js` reverse-proxies it through the app (loopback only, for LAN/code-hub). |
 | `lib/free-port.js` | Allocate an ephemeral free loopback port (shared by `replay.js` and the test fixtures). |
 | `lib/match.js` | Head-to-head matches: resolve the two sides, run `make -C mcp match` in a temp dir, keep the result in memory (ephemeral). |
+| `lib/build-cache.js` | Reuse a compiled side when its source/csproj/toolchain are unchanged, so a Re-run skips `dotnet build`. |
 | `lib/status.js` | Toolchain versions, build state (file existence), ollama tags. |
 | `lib/manage.js` | Resume / promote / reset / build (shell out to the Makefiles). |
 | `lib/models.js` | Curated editable claude model list (`data/claude-models.json`). |
@@ -100,7 +101,9 @@ test patterns). Durable gotchas: `../.wiki/web-server.md`.
 `ARENA_REPLAY_PORT` (loopback only — proxied to clients through the app; unset → replay.js
 allocates an ephemeral free port per start so instances never collide; when set it must be a
 decimal integer 1–65535 — anything else is **fatal at startup** with a one-line config error) ·
-`CLAUDE_MODELS_FILE` · `OLLAMA_MODELS_FILE`. Defaults resolve relative to the repo.
+`DOTNET` (dotnet — forwarded to `make match`) · `ARENA_BUILD_CACHE` (`0` disables match-build
+reuse) · `ARENA_BUILD_CACHE_DIR` (`mcp/.match-build-cache`; whitespace in it is **fatal at
+startup**) · `CLAUDE_MODELS_FILE` · `OLLAMA_MODELS_FILE`. Defaults resolve relative to the repo.
 
 ## Backends
 

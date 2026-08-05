@@ -1,22 +1,26 @@
 const { test, afterEach } = require('node:test')
 const assert = require('node:assert')
+const fs = require('fs')
 const path = require('path')
-const { tmp, clearEnv, seedRun, fakeMcp, FAKE_MAKE } = require('../testkit/helpers')
+const { tmp, clearEnv, seedRun, fakeMcp, waitFor, FAKE_MAKE, FAKE_DOTNET } = require('../testkit/helpers')
 const { createApp } = require('../server')
 
 afterEach(() => {
   require('../lib/match').reset()
   require('../lib/runs').reset()
+  require('../lib/build-cache').resetToolchain()
   clearEnv()
 })
 
-function matchEnv(root) {
+function matchEnv(root, extra = {}) {
   const runsDir = path.join(root, 'runs')
   Object.assign(process.env, {
     RUNS_DIR: runsDir,
     WORK_ROOT: path.join(root, 'work'),
     MCP_DIR: fakeMcp(root),
     MAKE: FAKE_MAKE,
+    ARENA_BUILD_CACHE: '0', // off unless a test opts in (a host with real dotnet would else cache)
+    ...extra,
   })
   return runsDir
 }
@@ -83,5 +87,47 @@ test('match API advertises versions and forwards independent snapshot selections
     })
     assert.equal(stale.status, 404)
     assert.match(stale.body.error, /no solution snapshot/)
+  })
+})
+
+// The force-rebuild escape hatch travels over the API (the Match panel itself is
+// unchanged). It must actually reach match.start(), and a typo must not silently
+// read as "false".
+test('rebuild forces a fresh compile despite a warm cache; a bad value is rejected', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const cacheDir = path.join(root, 'bcache')
+  const runsDir = matchEnv(root, {
+    ARENA_BUILD_CACHE: '1', ARENA_BUILD_CACHE_DIR: cacheDir, DOTNET: FAKE_DOTNET, FAKE_MAKE_LOG: logPath,
+  })
+  require('../lib/build-cache').resetToolchain()
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha {}' })
+  const match = require('../lib/match')
+  const lastVars = () => JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').pop()).vars
+  const post = (base, body) => json(`${base}/api/matches`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+  })
+
+  await withApp(async (base) => {
+    const cold = await post(base, { a: 'run:alpha', b: 'boss' })
+    assert.equal(cold.status, 201)
+    await waitFor(() => match.get(cold.body.id).status !== 'running', { timeout: 10000 })
+    const [key] = fs.readdirSync(cacheDir)
+    assert.ok(key, 'the first match populated the cache')
+
+    // Without the flag: reuse (this is the behaviour rebuild opts out of).
+    const warm = await post(base, { a: 'run:alpha', b: 'boss' })
+    await waitFor(() => match.get(warm.body.id).status !== 'running', { timeout: 10000 })
+    assert.equal(lastVars().ACMD, `dotnet ${path.join(cacheDir, key, 'solution.dll')}`)
+
+    const forced = await post(base, { a: 'run:alpha', b: 'boss', rebuild: true })
+    assert.equal(forced.status, 201)
+    await waitFor(() => match.get(forced.body.id).status !== 'running', { timeout: 10000 })
+    assert.ok(lastVars().A, 'rebuild:true reached match.start() and recompiled')
+    assert.equal(lastVars().ACMD, undefined)
+
+    const bad = await post(base, { a: 'run:alpha', b: 'boss', rebuild: 'yes-please' })
+    assert.equal(bad.status, 400)
+    assert.match(bad.body.error, /rebuild must be a boolean/)
   })
 })

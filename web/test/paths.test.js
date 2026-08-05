@@ -1,5 +1,6 @@
 const { test, afterEach } = require('node:test')
 const assert = require('node:assert')
+const path = require('path')
 const { clearEnv } = require('../testkit/helpers')
 
 afterEach(() => {
@@ -44,4 +45,28 @@ test('a valid ARENA_REPLAY_PORT is accepted at the range edges', () => {
     process.env.ARENA_REPLAY_PORT = ok
     assert.equal(paths().REPLAY_PORT, Number(ok))
   }
+})
+
+// A cached dll path is substituted into an agent command, and the engine splits
+// those on whitespace — so a cache dir with a space would silently produce a
+// mis-split command (a wrong-binary or unparseable game) rather than an error.
+test('a whitespace ARENA_BUILD_CACHE_DIR fails loudly as a config error', () => {
+  for (const bad of ['/tmp/arena cache', '/tmp/cache\t1', '/tmp/trailing ']) {
+    process.env.ARENA_BUILD_CACHE_DIR = bad
+    assert.throws(() => paths(), (e) => e.status === 500 && /ARENA_BUILD_CACHE_DIR must not contain whitespace/.test(e.message), `rejected ${JSON.stringify(bad)}`)
+  }
+})
+
+test('the build cache defaults to a dir inside MCP_DIR and honours its overrides', () => {
+  process.env.MCP_DIR = '/srv/arena/mcp'
+  assert.equal(paths().BUILD_CACHE_DIR, '/srv/arena/mcp/.match-build-cache')
+  assert.equal(paths().BUILD_CACHE, true, 'caching is on unless explicitly disabled')
+  assert.equal(paths().DOTNET, 'dotnet')
+
+  process.env.ARENA_BUILD_CACHE_DIR = 'relative/cache'
+  assert.equal(paths().BUILD_CACHE_DIR, path.resolve('relative/cache'), 'an override is resolved absolute')
+  process.env.ARENA_BUILD_CACHE = '0'
+  assert.equal(paths().BUILD_CACHE, false)
+  process.env.DOTNET = '/opt/dotnet/dotnet'
+  assert.equal(paths().DOTNET, '/opt/dotnet/dotnet')
 })

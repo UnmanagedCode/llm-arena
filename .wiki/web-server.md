@@ -277,6 +277,42 @@ continues to resolve the run's mutable `solution.cs` (`web/lib/match.js:69-101`)
 that chosen source into the match temp directory preserves the source bytes for the started Match,
 but does **not** establish that an MCP attempt snapshot equals the DLL that originally played it.
 
+## The match build cache: what it keys on, and what nearly went wrong
+
+`web/lib/build-cache.js` exists because Re-run recompiled both sides every time (a full
+`dotnet build` restore into a fresh dir, and `finish()` deleted it again). A hit substitutes
+`ACMD=dotnet <cached>/solution.dll` for `A=<src>` — `match.sh` already had that branch for the
+boss, so the hit path needed **no** build-system change.
+
+- **Content hash, never mtime.** `match.js` `copyFileSync`s the chosen source into a fresh temp
+  dir for every match, so a compiled input's mtime is *always* new, and archived snapshot sources
+  carry arbitrary mtimes. `mcp/server.js:181`'s `newer()` is mtime-based, but it compares stable
+  in-tree paths — don't copy that pattern here.
+- **`keyFor` returns `null` rather than inventing an "unknown" toolchain.** The key includes
+  `dotnet --version`; if that can't be read there is no key, and no key means *neither* read nor
+  write. An `"unknown"` bucket would let two SDKs share one entry.
+- **`paths.DOTNET` is forwarded to `make match` (`DOTNET=`)** so the compiler being fingerprinted
+  is the one that actually builds. Without that, the fingerprint describes a `dotnet` the build
+  might not use.
+- **`OUT/<side>/.built`** is written by `match.sh` only after `dotnet build` returns. `store()`
+  requires it, because `discard()` harvests while the match child is being killed and a dll that
+  merely *exists* could be one the build was mid-write.
+- **Harvest ordering is the whole feature.** `finish()` harvests *before* pruning `OUT/{a,b}`;
+  `discard()` harvests after the kill and before `rmSync`. Reverse either and the cache stays
+  permanently empty while looking correct — the entry write silently finds no dll.
+- **A hit needs the dll, not the directory.** A bare `<key>/` (hand-deleted, or an interrupted
+  older publish) is a miss and gets repaired by the next `store`. Publication is
+  copy-to-`.tmp-…`-then-`rename`, so concurrent reruns of one source both end with a working
+  binary (first writer wins) and no reader sees a partial entry.
+- **The cache dir must be whitespace-free** (validated in `paths.js`, fatal at boot) for the same
+  reason `match.sh` guards `OUT`: the path lands inside an agent command the engine splits on
+  spaces.
+- **Test-host hazard:** the match tests' `matchEnv()` forces `ARENA_BUILD_CACHE=0`. Without that,
+  the outcome depends on whether the *host* has a real `dotnet` — with one, a test's second match
+  becomes a cache hit and assertions on `vars.A` fail on that machine only. Cache-aware tests opt
+  in with `ARENA_BUILD_CACHE=1` + `DOTNET=testkit/fake-dotnet.js` + a per-test cache dir, and
+  `build-cache.resetToolchain()` clears the per-process version memo.
+
 ## Matches are ephemeral by decision
 
 A match is reproducible from its seed plus the two chosen sides, so nothing is persisted —
