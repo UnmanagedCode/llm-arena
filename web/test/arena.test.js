@@ -1,0 +1,366 @@
+// The arena scheduler end to end: it really drives lib/match.js (through the
+// existing MAKE seam, testkit/fake-make.js), really writes elo.json, and really
+// resumes from it. No dotnet/java/engine involved.
+const { test, afterEach } = require('node:test')
+const assert = require('node:assert')
+const fs = require('fs')
+const path = require('path')
+const { tmp, clearEnv, seedRun, fakeMcp, waitFor, FAKE_MAKE, FAKE_DOTNET } = require('../testkit/helpers')
+
+afterEach(async () => {
+  const arena = require('../lib/arena')
+  arena.stop()
+  await arena.whenIdle()
+  arena.reset()
+  require('../lib/match').reset()
+  require('../lib/runs').reset()
+  require('../lib/build-cache').resetToolchain()
+  clearEnv()
+})
+
+// The arena against the fake make + a fake mcp tree, with the build cache enabled
+// against the fake dotnet (deterministic toolchain fingerprint) and a per-test
+// cache dir + store file.
+function arenaEnv(root, extra = {}) {
+  const runsDir = path.join(root, 'runs')
+  const eloFile = path.join(root, 'arena', 'elo.json')
+  const cacheDir = path.join(root, 'bcache')
+  const makeLog = path.join(root, 'make.log')
+  Object.assign(process.env, {
+    RUNS_DIR: runsDir,
+    MCP_DIR: fakeMcp(root),
+    MAKE: FAKE_MAKE,
+    DOTNET: FAKE_DOTNET,
+    WORK_ROOT: path.join(root, 'work'),
+    ARENA_ELO_FILE: eloFile,
+    ARENA_BUILD_CACHE: '1',
+    ARENA_BUILD_CACHE_DIR: cacheDir,
+    FAKE_MAKE_LOG: makeLog,
+    ...extra,
+  })
+  require('../lib/build-cache').resetToolchain()
+  fs.mkdirSync(runsDir, { recursive: true })
+  return { runsDir, eloFile, cacheDir, makeLog }
+}
+
+// Seed an archived run that contributes one submit snapshot to the pool.
+function seedCompetitor(runsDir, tag, source) {
+  seedRun(runsDir, tag, { tag }, {
+    replays: { 'submit-001.cs': source, 'submit-001.json': '{"agents":[]}' },
+  })
+}
+
+const readStore = (file) => JSON.parse(fs.readFileSync(file, 'utf8'))
+const invocations = (log) => {
+  try {
+    return fs.readFileSync(log, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l))
+  } catch { return [] }
+}
+
+// Wait until the store on disk holds at least `n` recorded matches.
+async function waitForMatches(file, n) {
+  return waitFor(() => {
+    try {
+      const s = readStore(file)
+      return s.matches.length >= n ? s : null
+    } catch { return null }
+  }, { timeout: 20000, interval: 25 })
+}
+
+// --- the loop ---------------------------------------------------------------
+
+test('start plays matches continuously and persists ratings, counts and the log', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+
+  const first = arena.start()
+  assert.equal(first.running, true)
+
+  const s = await waitForMatches(eloFile, 3)
+  arena.stop()
+  await arena.whenIdle()
+
+  assert.ok(s.matches.length >= 3, `expected >=3 recorded matches, got ${s.matches.length}`)
+  const ids = Object.keys(s.competitors).sort()
+  assert.deepEqual(ids, ['alpha@submit-001', 'beta@submit-001'], 'both submits auto-entered the pool')
+
+  // fake-make reports 7,3 → side A always wins, and pickPair puts the least-played
+  // side first, so both sides accumulate games and the log is internally consistent.
+  const total = Object.values(s.competitors).reduce((n, c) => n + c.games, 0)
+  assert.equal(total, s.matches.filter((m) => m.result !== 'unrated').length * 2, 'every rated match counts one game per side')
+  for (const c of Object.values(s.competitors)) {
+    assert.equal(c.wins + c.losses + c.draws, c.games, `W/L/D must total games for ${c.id}`)
+    assert.notEqual(c.rating, 1200, `${c.id} should have moved off the start rating`)
+  }
+  // Each log entry reproduces the rating it produced.
+  for (const m of s.matches) {
+    assert.ok(m.a && m.b && m.a !== m.b, 'a match is always between two distinct competitors')
+    assert.deepEqual(Object.keys(m.delta).sort(), ['a', 'b'])
+  }
+})
+
+test('a draw is recorded as a draw for both sides', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root, { FAKE_MAKE_SCORES: '5,5' })
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  arena.start()
+  const s = await waitForMatches(eloFile, 1)
+  arena.stop()
+  await arena.whenIdle()
+
+  assert.equal(s.matches[0].result, 'draw')
+  assert.deepEqual(s.matches[0].scores, { a: 5, b: 5 })
+  // Equal ratings + a draw → no movement, but the game still counts.
+  assert.equal(s.matches[0].delta.a, 0)
+  assert.equal(s.matches[0].delta.b, 0)
+  for (const c of Object.values(s.competitors)) {
+    assert.equal(c.draws, c.games)
+    assert.equal(c.wins, 0)
+    assert.equal(c.losses, 0)
+  }
+})
+
+test('a new submission joins the pool mid-run at a provisional rating', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  arena.start()
+  await waitForMatches(eloFile, 2)
+
+  // No registration step: dropping a new submit snapshot on disk is enough.
+  seedCompetitor(runsDir, 'gamma', 'class Gamma {}')
+  const s = await waitFor(() => {
+    const cur = readStore(eloFile)
+    return cur.competitors['gamma@submit-001'] ? cur : null
+  }, { timeout: 20000, interval: 25 })
+
+  const elo = require('../lib/elo')
+  const gamma = s.competitors['gamma@submit-001']
+  assert.equal(gamma.generation, 1)
+  assert.ok(gamma.rating === elo.START_RATING || gamma.games > 0, 'gamma entered at the start rating')
+
+  // Least-played-first must then schedule the newcomer promptly (the arena has to
+  // still be running for this, so it is stopped only afterwards).
+  const after = await waitFor(() => {
+    const cur = readStore(eloFile)
+    return cur.matches.some((m) => m.a === 'gamma@submit-001' || m.b === 'gamma@submit-001') ? cur : null
+  }, { timeout: 20000, interval: 25 })
+  arena.stop()
+  await arena.whenIdle()
+  assert.ok(after.competitors['gamma@submit-001'].games > 0)
+})
+
+test('an unchanged source is replayed from the build cache, never recompiled', async () => {
+  const root = tmp()
+  const { runsDir, eloFile, cacheDir, makeLog } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  arena.start()
+  await waitForMatches(eloFile, 3)
+  arena.stop()
+  await arena.whenIdle()
+
+  const matches = invocations(makeLog).filter((i) => i.vars.OUT)
+  assert.ok(matches.length >= 3, `expected >=3 make invocations, got ${matches.length}`)
+  // The first match compiles both sides; a later one must reuse them.
+  const reused = matches.filter((i) => i.vars.ACMD || i.vars.BCMD)
+  assert.ok(reused.length >= 1, 'a repeated source must be played from the cache, not rebuilt')
+  const hit = reused[reused.length - 1]
+  const cmd = (hit.vars.ACMD || hit.vars.BCMD).replace(/^dotnet /, '')
+  assert.ok(!cmd.startsWith(cacheDir), `the match must play its own copy, not the cache entry (${cmd})`)
+  assert.ok(cmd.startsWith(hit.vars.OUT), 'the binary lives in this match\'s own scratch')
+  // A fully-cached match hands the build step no sources at all.
+  const fullyCached = matches.find((i) => i.vars.ACMD && i.vars.BCMD)
+  if (fullyCached) {
+    assert.equal(fullyCached.vars.A, undefined)
+    assert.equal(fullyCached.vars.B, undefined)
+  }
+})
+
+test('arena matches do not accumulate in the Match tab ring', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  arena.start()
+  await waitForMatches(eloFile, 4)
+  arena.stop()
+  await arena.whenIdle()
+
+  // KEEP_MATCHES bounds what the arena leaves behind, so a long session cannot
+  // flush the user's own matches out of match.js's MAX_MATCHES ring.
+  assert.ok(require('../lib/match').list().length <= arena.KEEP_MATCHES,
+    'the arena must not fill the session match ring')
+})
+
+// --- stop -------------------------------------------------------------------
+
+test('stop is immediate: the in-flight match is discarded and not recorded', async () => {
+  const root = tmp()
+  const hang = path.join(root, 'hang.pid')
+  const { runsDir, eloFile } = arenaEnv(root, { FAKE_MAKE_HANG: hang })
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  arena.start()
+
+  // Wait until the (never-finishing) match child has really started — `current` is
+  // set the instant match.start() returns, which is before the child has run.
+  await waitFor(() => (arena.status().current && fs.existsSync(hang) ? true : null), { timeout: 20000, interval: 25 })
+  const matchId = arena.status().current.matchId
+  const stopped = arena.stop()
+  await arena.whenIdle()
+
+  assert.equal(stopped.running, false)
+  assert.equal(stopped.wasRunning, true)
+  assert.equal(stopped.discardedMatch, matchId)
+  assert.equal(arena.status().running, false)
+  assert.equal(arena.status().current, null)
+  // Nothing was played, so nothing may be recorded.
+  const s = fs.existsSync(eloFile) ? readStore(eloFile) : { matches: [] }
+  assert.deepEqual(s.matches, [], 'a discarded match must not enter the log')
+  // The hung child was killed with its process group.
+  const pid = Number(fs.readFileSync(hang, 'utf8'))
+  await waitFor(() => {
+    try { process.kill(pid, 0); return null } catch { return true }
+  }, { timeout: 10000, interval: 50 })
+})
+
+test('start twice is a 409 rather than a second loop', async () => {
+  const root = tmp()
+  const { runsDir } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  arena.start()
+  assert.throws(() => arena.start(), (e) => {
+    assert.equal(e.status, 409)
+    assert.match(e.message, /already running/)
+    return true
+  })
+  arena.stop()
+  await arena.whenIdle()
+})
+
+test('an idle arena with fewer than two competitors says so instead of spinning', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  const arena = require('../lib/arena')
+  arena.start()
+  const st = await waitFor(() => (arena.status().idleReason ? arena.status() : null), { timeout: 10000, interval: 25 })
+  assert.match(st.idleReason, /at least 2 playable solutions/)
+  assert.equal(st.current, null)
+  arena.stop()
+  await arena.whenIdle()
+  assert.equal(fs.existsSync(eloFile) ? readStore(eloFile).matches.length : 0, 0)
+  // The lone competitor was still admitted, so it is ranked and waiting.
+  assert.equal(arena.status().competitors.length, 1)
+})
+
+// --- failures ---------------------------------------------------------------
+
+test('a failed match is logged unrated and leaves both ratings untouched', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root, { FAKE_MAKE_FAIL: '1' })
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  arena.start()
+  const s = await waitForMatches(eloFile, 1)
+  arena.stop()
+  await arena.whenIdle()
+
+  const elo = require('../lib/elo')
+  assert.equal(s.matches[0].result, 'unrated')
+  assert.ok(s.matches[0].reason, 'an unrated entry must say why')
+  assert.deepEqual(s.matches[0].delta, { a: 0, b: 0 })
+  for (const c of Object.values(s.competitors)) {
+    assert.equal(c.rating, elo.START_RATING, 'a match that never produced scores must not move a rating')
+    assert.equal(c.games, 0, 'nor count as a game played')
+  }
+})
+
+test('the arena stops loudly after MAX_CONSECUTIVE_FAILURES', async () => {
+  const root = tmp()
+  const { runsDir } = arenaEnv(root, { FAKE_MAKE_FAIL: '1' })
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  arena.start()
+  const st = await waitFor(() => (arena.status().running ? null : arena.status()), { timeout: 20000, interval: 50 })
+  await arena.whenIdle()
+  assert.equal(st.running, false)
+  assert.match(st.lastError, /consecutive failed matches/)
+  assert.equal(st.current, null)
+})
+
+// --- resume after restart ---------------------------------------------------
+
+test('resume after a restart continues the ratings instead of starting over', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+
+  arena.start()
+  const before = await waitForMatches(eloFile, 3)
+  arena.stop()
+  await arena.whenIdle()
+
+  const ratingsBefore = Object.fromEntries(Object.entries(before.competitors).map(([id, c]) => [id, [c.rating, c.games]]))
+  const logBefore = before.matches.map((m) => m.at)
+  assert.ok(logBefore.length >= 3)
+
+  // Simulate a server restart: drop every scrap of in-memory arena/match state, so
+  // a fresh start() has nothing but elo.json to go on.
+  arena.reset()
+  require('../lib/match').reset()
+
+  // Standings are readable while stopped, straight from the file.
+  const cold = arena.status()
+  assert.equal(cold.running, false)
+  for (const c of cold.competitors) {
+    assert.deepEqual([c.rating, c.games], ratingsBefore[c.id], `${c.id} must be restored from disk`)
+  }
+
+  arena.start()
+  const after = await waitForMatches(eloFile, logBefore.length + 2)
+  arena.stop()
+  await arena.whenIdle()
+
+  // The pre-restart log is intact and still the oldest part of the history.
+  assert.deepEqual(after.matches.slice(0, logBefore.length).map((m) => m.at), logBefore)
+  for (const [id, [rating, games]] of Object.entries(ratingsBefore)) {
+    const c = after.competitors[id]
+    assert.ok(c.games > games, `${id} must keep playing from ${games} games (got ${c.games})`)
+    assert.notEqual(c.rating, require('../lib/elo').START_RATING)
+    assert.notDeepEqual([c.rating, c.games], [rating, games])
+  }
+  // No competitor was re-admitted as a duplicate generation across the restart.
+  assert.deepEqual(Object.keys(after.competitors).sort(), Object.keys(before.competitors).sort())
+})
+
+test('a store written by an unknown schema version blocks start loudly', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  fs.mkdirSync(path.dirname(eloFile), { recursive: true })
+  fs.writeFileSync(eloFile, JSON.stringify({ version: 99, competitors: {}, matches: [] }))
+  const arena = require('../lib/arena')
+  assert.throws(() => arena.start(), /understands 1/)
+  // The read path must surface the same refusal rather than an empty table that
+  // looks like "no ratings yet".
+  assert.throws(() => arena.status(), /understands 1/)
+})

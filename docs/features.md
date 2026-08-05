@@ -48,6 +48,39 @@ Start it with `make web` (default http://localhost:8930). Tabs:
   `reusing cached build for <bot>`), so it starts playing in seconds. A changed source, a changed
   csproj or a new .NET SDK compiles as usual; `POST /api/matches` with `rebuild: true` (or
   `ARENA_BUILD_CACHE=0`) forces a fresh compile.
+- **ELO Arena** — a persistent, resumable ranking of bot solutions, computed by playing them
+  against each other automatically. **Start** begins scheduling real head-to-head games one at a
+  time and folding each result into an ELO table; **Stop** ends it immediately (the in-flight match
+  is discarded, not recorded). Ratings, game counts and the match log persist to
+  `harness/arena/elo.json`, so stopping and restarting — or restarting the server — continues from
+  where it left off.
+  - **The pool** is derived from run history, with no registration step: every run's
+    `replays/submit-NNN.cs` snapshot, plus — only for a run that has **finished** and has **no
+    submit at all** — its highest-attempt `test-NNN.cs`, else its final `solution.cs`. A run with
+    at least one submit contributes only its submits; an in-progress run contributes only its
+    submits (nothing that is still being written). A new submit snapshot appearing on disk joins
+    the pool automatically at a provisional rating while the arena runs. `baseline` and `boss` are
+    not competitors — ratings are relative to the solutions.
+  - **Ratings** start at `elo.START_RATING` and move at `K_PROVISIONAL` until a competitor has
+    played `PROVISIONAL_GAMES` games, then at `K_SETTLED` (`web/lib/elo.js` owns these; the values
+    are served in `GET /api/arena`'s `config`). Each side uses its own K, so a newcomer cannot yank
+    a settled rating. A **draw** (equal engine scores) scores 0.5 to each side. A match that
+    reported **no scores** (a `failCause`, or a match that failed outright) is logged `unrated` and
+    changes no rating and no game count.
+  - **Pairing** is least-played-first, then closest rating, and with ≥3 competitors never an
+    immediate rematch — so a new submission is rated promptly rather than waiting out a
+    round-robin. Matches are played **without a seed**, so a rematch of the same pair is a new
+    game. Unchanged sources are played from the match build cache, so a rematch skips compiling.
+  - **Standings** show rank, competitor, rating, games, W/L/D and last played, live-updating while
+    running, next to a recent-match log with each game's score and rating deltas. A competitor
+    whose run was deleted becomes **unavailable** (kept in the table, not scheduled). If a run tag
+    is reused so a slot's source bytes change, the old competitor is **retired** with a warning
+    banner and the new bytes enter as a fresh provisional entry — an earned rating is never
+    silently transferred to different code.
+  - Limitations: the arena keeps only its most recent match inspectable (older arena matches are
+    pruned out of the Match tab's ring on purpose, so a long session can't flush your own
+    matches); and the build cache holds `build-cache.MAX_ENTRIES` entries, so a pool with more
+    distinct sources than that will recompile as entries are evicted.
 - **Replays** — launch any replay (archived or from a live run, or a match) in the CodinGame
   viewer (iframed). One at a time: starting another replaces the running one (waiting out the
   previous server first, so the viewer never shows the replay you just left), and two starts

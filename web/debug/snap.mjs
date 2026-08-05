@@ -43,7 +43,16 @@ function seedFixtures() {
   }
   mk('opus-demo', { tag: 'opus-demo', model: 'claude-opus-4-8', backend: 'claude', result: 'success', num_turns: 24, cost_usd: 2.41, duration_s: 143, finished: '2026-07-16T18:20:00Z', tools: { read: 6, compile: 3, test: 4 }, tests: { count: 4, scores: ['Solution: 8, boss: 3'], last: 'Solution: 8, boss: 3' }, submits: { count: 1, scores: ['Solution: 9, boss: 2'], last: 'Solution: 9, boss: 2' }, counters: { test: 4, submit: 1 }, session_id: 'sess-demo' })
   fs.writeFileSync(path.join(runsDir, 'opus-demo', 'replays', 'test-001.cs'), 'using System;\nclass Player {\n  static void Main() {\n    // source captured for test-001\n    Console.WriteLine("UP");\n  }\n}\n')
+  // A submit SOURCE snapshot with no paired replay JSON: the ELO arena's primary
+  // competitor kind, and the documented case where a .cs is selectable without a
+  // .json. It also gives the Match tab a Submit version option.
+  fs.writeFileSync(path.join(runsDir, 'opus-demo', 'replays', 'submit-001.cs'), 'using System;\nclass Player {\n  static void Main() {\n    // submitted bot\n    Console.WriteLine("LEFT");\n  }\n}\n')
   mk('qwen-run', { tag: 'qwen-run', model: 'qwen3:8b', backend: 'ollama', result: 'error_max_budget', num_turns: 11, cost_usd: null, duration_s: 88, finished: '2026-07-15T09:05:00Z', tools: { read: 3, compile: 2 }, tests: { count: 0, scores: [], last: null }, submits: { count: 0, scores: [], last: null }, counters: null, session_id: null })
+  // A third finished run so the arena standings have more than one pairing to
+  // choose from. Sorted last in History (oldest `finished`), so the fixture rows
+  // the History shots click by position are unchanged.
+  mk('sonnet-arena', { tag: 'sonnet-arena', model: 'claude-sonnet-4-5', backend: 'claude', result: 'success', num_turns: 18, cost_usd: 0.94, duration_s: 96, finished: '2026-07-14T11:00:00Z', tools: { read: 4, compile: 2, submit: 2 }, tests: { count: 2, scores: ['Solution: 5, boss: 4'], last: 'Solution: 5, boss: 4' }, submits: { count: 2, scores: ['Solution: 6, boss: 5'], last: 'Solution: 6, boss: 5' }, counters: { test: 2, submit: 2 }, session_id: 'sess-sonnet' })
+  fs.writeFileSync(path.join(runsDir, 'sonnet-arena', 'replays', 'submit-002.cs'), 'using System;\nclass Player {\n  static void Main() {\n    // second submission\n    Console.WriteLine("RIGHT");\n  }\n}\n')
   return runsDir
 }
 
@@ -51,6 +60,7 @@ async function main() {
   fs.mkdirSync(SHOTS, { recursive: true })
   const runsDir = seedFixtures()
   const logsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-snap-logs-'))
+  const arenaDir = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-snap-elo-'))
 
   const srv = await bootServer({
     cwd: WEB, entry: 'server.js',
@@ -60,9 +70,16 @@ async function main() {
     // the stub's `replay` target bind its port and serve, so the replay golden path
     // (start → reverse proxy → iframe) renders a live frame instead of a 502 — the
     // frame shows the stub's body, not the real CodinGame viewer (that needs java).
+    // The ELO arena's store and build cache are redirected into temp dirs so a
+    // snapshot run never writes harness/arena/ or mcp/.match-build-cache/. DOTNET
+    // points at the fake so build-cache can fingerprint a toolchain on a box with
+    // no real SDK, and the arena's second match is a real cache hit.
     env: {
       RUNS_DIR: runsDir, LOGS_DIR: logsDir,
       MAKE: path.join(WEB, 'testkit', 'fake-make.js'), FAKE_MAKE_REPLAY: '200',
+      DOTNET: path.join(WEB, 'testkit', 'fake-dotnet.js'),
+      ARENA_ELO_FILE: path.join(arenaDir, 'elo.json'),
+      ARENA_BUILD_CACHE_DIR: path.join(arenaDir, 'bcache'),
     },
   })
   console.log(`server: ${srv.url}`)
@@ -121,6 +138,26 @@ async function main() {
       await page.waitForTimeout(300)
       await shot('07-match-result')
 
+      // ELO Arena: drive the real golden path — idle → Start → matches recorded
+      // and standings populated → Stop — rather than a static empty table.
+      await clickTab('arena')
+      await page.waitForSelector('#arena-start:not([hidden])')
+      await shot('09-arena-idle')
+
+      await page.click('#arena-start')
+      // Wait for real results: >=3 ranked competitors and >=3 logged matches.
+      await page.waitForFunction(
+        () => document.querySelectorAll('#arena-standings tbody tr').length >= 3
+          && document.querySelectorAll('#arena-log li:not(.msg)').length >= 3,
+        { timeout: 30000 })
+      await page.waitForTimeout(300)
+      await shot('10-arena-running')
+
+      await page.click('#arena-stop')
+      await page.waitForSelector('#arena-start:not([hidden])')
+      await page.waitForTimeout(300)
+      await shot('11-arena-stopped')
+
       await clickTab('build')
       await page.waitForSelector('#toolchain li')
       await shot('08-build-status')
@@ -129,6 +166,7 @@ async function main() {
     await srv.close()
     fs.rmSync(runsDir, { recursive: true, force: true })
     fs.rmSync(logsDir, { recursive: true, force: true })
+    fs.rmSync(arenaDir, { recursive: true, force: true })
   }
   console.log('screenshots:')
   shots.forEach((p) => console.log('  ' + p))

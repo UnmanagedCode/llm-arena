@@ -99,6 +99,48 @@ they are reproducible from `seed` + the two sides.
 - `status` `"done"|"failed"`
 - `end` `<match>` — the final record; the stream then closes
 
+### ELO arena
+| Method + path | Body | Result |
+|---|---|---|
+| `GET /api/arena` | — | `<arena-status>` |
+| `POST /api/arena/start` | — | `<arena-status>`; `409` already running; `500` unreadable store |
+| `POST /api/arena/stop` | — | `<arena-status>` plus `{wasRunning, discardedMatch}` |
+| `GET /api/arena/stream` | — | **SSE**; events below |
+
+`<arena-status>` = `{running, current, idleReason, lastError, warnings[], updatedAt,
+config:{startRating,provisionalGames,kProvisional,kSettled}, competitors[], matches[]}`.
+
+- `current` = `{matchId,a,b,aLabel,bLabel,startedAt}` while a game is in flight, else `null`.
+  `matchId` is a live `GET /api/matches/:id` id, so the arena's current game can be inspected
+  through the Matches API until it is pruned.
+- `idleReason` is set only while running with nothing to schedule (fewer than 2 playable
+  competitors); the loop rescans every `arena.IDLE_POLL_MS`.
+- `warnings` = `[{id,reason}]` — competitors retired because their slot's source bytes changed.
+- `competitors[]` = `{id, tag, version, kind, generation, rating, games, wins, losses, draws,
+  fingerprint, firstSeen, lastPlayed, retired, retiredReason, label, available, provisional, rank}`,
+  strongest first; retired rows sort last with `rank: null`. `available` is derived per request from
+  the pool scan (a deleted run keeps its ratings but stops being scheduled).
+- `matches[]` = the newest `arena.LOG_ROWS` log entries, **newest first**:
+  `{at, matchId, a, b, aLabel, bLabel, scores:{a,b}|null, result:"a"|"b"|"draw"|"unrated",
+  reason, ratingBefore:{a,b}, delta:{a,b}}`. `result:"unrated"` means no rating changed and
+  `reason` says why; `delta` is then `{a:0,b:0}`.
+
+A competitor **id** is `<tag>@<version>`, where version is `submit-NNN`, `test-NNN` or `final`
+(the run's archived `solution.cs`), plus a `#<generation>` suffix after a slot reuse. `@` and `#`
+are outside the tag charset and the snapshot grammar, so an id parses unambiguously. Which
+artifacts become competitors is the pool rule in
+[features.md](features.md#web-control-surface-web) and
+[architecture.md](architecture.md#elo-arena).
+
+`GET /api/arena/stream` SSE events:
+- `state` `<arena-status>` — once on connect (no separate GET needed)
+- `update` `<arena-status>` — after every admission, recorded match, or status change
+- `log` `"<text>"` — the in-flight match's build + game output, forwarded live
+
+Errors: `409` on a second `start`; `500` when the store on disk is unparseable or written by an
+unknown schema version (both `GET /api/arena` and `start` refuse — the ratings are never silently
+discarded). `stop` on an already-stopped arena is a no-op with `wasRunning:false`, not an error.
+
 ### Replay / status / config / manage
 | Method + path | Body | Result |
 |---|---|---|
