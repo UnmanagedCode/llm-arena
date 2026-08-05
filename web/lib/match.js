@@ -201,11 +201,14 @@ function start(opts = {}) {
       const src = path.join(dir, `${lower}.cs`)
       fs.copyFileSync(side.src, src)
       // An unchanged source (same bytes, same csproj, same toolchain) already has
-      // a binary: hand match.sh the ready-made agent command instead of a source,
-      // which skips the dotnet build entirely. `rebuild` forces a fresh compile
-      // but still refreshes the entry.
+      // a binary: copy it into this match's own build dir and hand match.sh the
+      // ready-made agent command instead of a source, which skips the dotnet build
+      // entirely. The copy (not a path into the cache) is what makes the command
+      // safe to exec later: the cache may evict the entry while the other side is
+      // still compiling. `rebuild` forces a fresh compile but still refreshes the
+      // entry.
       const cacheKey = buildCache.keyFor({ src, csproj })
-      const cached = rebuild ? null : buildCache.lookup(cacheKey)
+      const cached = rebuild ? null : buildCache.checkout(cacheKey, path.join(dir, lower))
       builds[lower] = { key: cacheKey, hit: Boolean(cached) }
       if (cached) {
         args.push(`${key}CMD=dotnet ${cached}`)

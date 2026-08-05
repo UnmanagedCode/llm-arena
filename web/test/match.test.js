@@ -45,6 +45,22 @@ const settled = (match, id) => waitFor(() => match.get(id).status !== 'running',
 const lastVars = (logPath) => JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').pop()).vars
 const entries = (dir) => { try { return fs.readdirSync(dir).sort() } catch { return [] } }
 
+// A reused build: no source handed to the build step, and the agent command names
+// the match's OWN copy of the cached binary (never a path into the cache, which
+// stays evictable while the match runs).
+// (The copy itself is pruned with the match, so its bytes are asserted in the
+// in-flight test below, not here.)
+function assertReusedBuild(logPath, cacheDir, side = 'a') {
+  const vars = lastVars(logPath)
+  assert.equal(vars.A, undefined, 'no source is handed to the build step at all')
+  assert.ok(vars.ACMD, 'a ready-made agent command is used instead')
+  const dll = vars.ACMD.replace(/^dotnet /, '')
+  assert.ok(!dll.startsWith(cacheDir), `the match must play its own copy, not the cache entry (${dll})`)
+  assert.ok(dll.endsWith(path.join(side, 'bin', 'Release', 'net8.0', 'solution.dll')), `unexpected dll path ${dll}`)
+  assert.equal(vars.OUT && dll.startsWith(vars.OUT), true, 'the binary lives in this match\'s own scratch')
+  return dll
+}
+
 test('sides() lists the built-ins plus every run that has a bot', () => {
   const root = tmp()
   const runsDir = matchEnv(root)
@@ -312,10 +328,40 @@ test('an unchanged bot is not recompiled: the re-run plays the cached build', as
   // The Match tab's Re-run: same sides, same version.
   const rerun = match.start({ a: cold.a.value, aVersion: cold.a.version, b: cold.b.value, seed: cold.seed })
   await settled(match, rerun.id)
-  const second = lastVars(logPath)
-  assert.equal(second.ACMD, `dotnet ${path.join(cacheDir, key, 'solution.dll')}`, 'the re-run plays the cached dll')
-  assert.equal(second.A, undefined, 'no source is handed to the build step at all')
+  assertReusedBuild(logPath, cacheDir)
   assert.match(match.logOf(rerun.id), /reusing cached build for alpha/)
+})
+
+// The cached command is exec'd seconds later (the other side may still be
+// compiling), by which time the LRU cap may have evicted the entry — so the match
+// must own the binary it plays, not borrow the cache's copy.
+test('a cache hit survives its entry being evicted mid-match', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const pidFile = path.join(root, 'child.pid')
+  const { runsDir, cacheDir } = cacheEnv(root, { FAKE_MAKE_LOG: logPath })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const match = require('../lib/match')
+
+  const cold = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, cold.id)
+  const [key] = entries(cacheDir)
+  assert.ok(key)
+
+  // A hit, with the match still in flight (as it is while the other side builds).
+  process.env.FAKE_MAKE_HANG = pidFile
+  const hit = match.start({ a: 'run:alpha', b: 'boss' })
+  await waitFor(() => fs.existsSync(pidFile), { timeout: 5000 })
+  const dll = lastVars(logPath).ACMD.replace(/^dotnet /, '')
+  assert.ok(!dll.startsWith(cacheDir), `the command must not point into the cache (${dll})`)
+  assert.equal(fs.readFileSync(dll, 'utf8'), 'dll of class Alpha{}')
+
+  // Whatever the cache does now (an LRU eviction under a storm of other stores,
+  // a hand-deleted dir) cannot reach the running match.
+  fs.rmSync(path.join(cacheDir, key), { recursive: true, force: true })
+  assert.equal(fs.readFileSync(dll, 'utf8'), 'dll of class Alpha{}', 'the in-flight match still has its binary')
+  match.remove(hit.id)
+  assert.equal(fs.existsSync(dll), false, 'the copy is pruned with the match, like a cold build')
 })
 
 test('the finished build is harvested before the build trees are pruned', async () => {
@@ -390,7 +436,7 @@ test('a discarded match still contributes the build it finished', async () => {
   delete process.env.FAKE_MAKE_HANG
   const next = match.start({ a: 'run:alpha', b: 'boss' })
   await settled(match, next.id)
-  assert.equal(lastVars(logPath).ACMD, `dotnet ${path.join(cacheDir, key, 'solution.dll')}`)
+  assertReusedBuild(logPath, cacheDir)
 })
 
 test('rebuild:true recompiles despite a warm cache, and still refreshes the entry', async () => {
@@ -419,7 +465,7 @@ test('rebuild:true recompiles despite a warm cache, and still refreshes the entr
 
   const reuse = match.start({ a: 'run:alpha', b: 'boss' })
   await settled(match, reuse.id)
-  assert.equal(lastVars(logPath).ACMD, `dotnet ${path.join(cacheDir, key, 'solution.dll')}`)
+  assertReusedBuild(logPath, cacheDir)
 })
 
 test('ARENA_BUILD_CACHE=0 neither reuses nor writes', async () => {

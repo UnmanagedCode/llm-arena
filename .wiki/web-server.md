@@ -300,6 +300,17 @@ boss, so the hit path needed **no** build-system change.
 - **Harvest ordering is the whole feature.** `finish()` harvests *before* pruning `OUT/{a,b}`;
   `discard()` harvests after the kill and before `rmSync`. Reverse either and the cache stays
   permanently empty while looking correct — the entry write silently finds no dll.
+- **A hit is copied out of the cache, never pointed at.** `ACMD` is a command the engine execs
+  *later* — after the other side's `dotnet build`, which takes seconds — so an entry referenced in
+  place can be evicted by `prune` under a running match (20 stores in that window is enough: the
+  `MAX_MATCHES=20` ring bounds *matches*, not stores). `checkout()` copies the entry into the
+  match's own `OUT/<side>/bin/Release/net8.0/`, giving the match the same ownership a cold build
+  has; the copy carries no `.built` marker, so it can never be re-published as a fresh build. This
+  never served a *wrong* binary — it failed a match that should have succeeded.
+- **The key hashes csproj bytes, which assumes no restore-time-resolved inputs.** True today (no
+  `PackageReference`, no `<Import>`, no `Directory.Build.props`/`global.json`/`nuget.config`). Add
+  any of those — a floating `PackageReference` version above all — and identical bytes can compile
+  against different packages: key it, or bump `CACHE_VERSION`.
 - **A hit needs the dll, not the directory.** A bare `<key>/` (hand-deleted, or an interrupted
   older publish) is a miss and gets repaired by the next `store`. Publication is
   copy-to-`.tmp-…`-then-`rename`, so concurrent reruns of one source both end with a working

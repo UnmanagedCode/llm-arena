@@ -128,11 +128,15 @@ process exit.
 ## Match build cache
 
 `web/lib/build-cache.js` keeps a compiled side reusable so a Re-run of an unchanged bot skips
-`dotnet build` entirely: on a hit `match.js` passes `ACMD=dotnet <cached>/solution.dll` instead of
-`A=<src>` — the same ready-made-command path the boss side uses, so `match.sh` needs no hit logic.
+`dotnet build` entirely: on a hit `match.js` `checkout()`s the entry into the match's own
+`OUT/<side>/bin/Release/net8.0/` and passes `ACMD=dotnet <that copy>` instead of `A=<src>` — the
+same ready-made-command path the boss side uses, so `match.sh` needs no hit logic.
 
 - **Key** (sha256 over the joined material, all of it required): `CACHE_VERSION`, `BUILD_FLAGS`
-  (mirrors `match.sh`'s `dotnet build` flags — change both together), `dotnet --version` of
+  (mirrors `match.sh`'s `dotnet build` flags — change both together; the key hashes the csproj
+  *bytes*, which is only sound while nothing is resolved at restore time — adding a
+  `PackageReference`, an `<Import>`, `Directory.Build.props`, `global.json` or `nuget.config` means
+  keying that too or bumping `CACHE_VERSION`), `dotnet --version` of
   `$DOTNET` (memoized per process; `paths.DOTNET` is forwarded to `make match`, so the fingerprinted
   compiler is the one that builds), sha256 of the `solution.cs` bytes, sha256 of the
   `solution.csproj` bytes. **Content, not mtime** — `match.js` copies the source into a fresh temp
@@ -145,7 +149,11 @@ process exit.
   command the engine splits on spaces.
 - **Hit** requires `<key>/solution.dll` to be a readable file; a bare or half-populated entry dir is
   a miss, and the next `store` repairs it. A hit is `utimes`-touched — the `MAX_ENTRIES` cap
-  (`build-cache.js`) evicts by last *use*.
+  (`build-cache.js`) evicts by last *use* — and is **copied out** (`checkout`), never referenced in
+  place: the agent command is exec'd seconds later (the other side may still be compiling), by which
+  time `prune` could have evicted the entry. The copy is owned and pruned by the match exactly like a
+  cold build, and carries no `.built` marker, so it can't be re-published as a fresh build. A copy
+  that fails (entry evicted between lookup and copy) degrades to a normal compile.
 - **Publish is atomic**: copy into `<dir>/.tmp-…`, then `rename` into place. Two concurrent reruns
   of one source both end with a working binary (first writer's entry wins, the loser drops its
   temp) and no reader ever sees a partial entry.

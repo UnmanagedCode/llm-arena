@@ -68,6 +68,14 @@ function sha256File(p) {
 
 // The cache key for one side's build, or null when this build must not be cached
 // (caching disabled, unreadable inputs, or an unidentifiable toolchain).
+//
+// The csproj is keyed by its BYTES, which is only sound while the build has no
+// restore-time-resolved inputs: mcp/solution/solution.csproj has no
+// PackageReference and no <Import>, and the repo has no Directory.Build.props,
+// global.json or nuget.config. Adding any of those makes something outside the
+// hashed bytes decide what gets compiled — a floating PackageReference version
+// worst of all, since identical bytes then resolve to different packages over
+// time. Whoever adds one must either key it too or bump CACHE_VERSION.
 function keyFor({ src, csproj }) {
   const P = pathsFn()
   if (!P.BUILD_CACHE) return null
@@ -101,6 +109,28 @@ function lookup(key) {
   if (!dll) return null
   try { const now = new Date(); fs.utimesSync(dir, now, now) } catch { /* still usable */ }
   return dll
+}
+
+// Take a cached build OUT of the cache and into `buildDir` (a side's dir in the
+// match's own scratch), exactly where a real build would have put it; returns the
+// copied dll path, or null on a miss. Callers must use this rather than pointing
+// an agent command at the entry itself: the command is read seconds to minutes
+// later (the other side may still be compiling, then the game runs), and by then
+// prune() may have evicted the entry under it. Copying gives the match the same
+// ownership of its binary that a cold build has — the copy is pruned with the rest
+// of the match, and the entry stays evictable. No BUILT_MARKER is written, so this
+// copy can never be re-published as if it were a fresh build.
+function checkout(key, buildDir) {
+  const dll = lookup(key)
+  if (!dll) return null
+  const out = path.join(buildDir, OUTPUT_SUBDIR)
+  try {
+    fs.mkdirSync(path.dirname(out), { recursive: true })
+    fs.cpSync(path.dirname(dll), out, { recursive: true })
+  } catch {
+    return null // e.g. evicted between the lookup and the copy: build it instead
+  }
+  return dllIn(out)
 }
 
 // Publish a finished build (`buildDir` = the side's dir, containing OUTPUT_SUBDIR)
@@ -161,4 +191,4 @@ function prune() {
   }
 }
 
-module.exports = { keyFor, lookup, store, prune, resetToolchain, CACHE_VERSION, BUILD_FLAGS, MAX_ENTRIES, OUTPUT_SUBDIR, DLL, BUILT_MARKER }
+module.exports = { keyFor, lookup, checkout, store, prune, resetToolchain, CACHE_VERSION, BUILD_FLAGS, MAX_ENTRIES, OUTPUT_SUBDIR, DLL, BUILT_MARKER }

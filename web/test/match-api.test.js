@@ -118,7 +118,10 @@ test('rebuild forces a fresh compile despite a warm cache; a bad value is reject
     // Without the flag: reuse (this is the behaviour rebuild opts out of).
     const warm = await post(base, { a: 'run:alpha', b: 'boss' })
     await waitFor(() => match.get(warm.body.id).status !== 'running', { timeout: 10000 })
-    assert.equal(lastVars().ACMD, `dotnet ${path.join(cacheDir, key, 'solution.dll')}`)
+    assert.equal(lastVars().A, undefined)
+    const reused = lastVars().ACMD.replace(/^dotnet /, '')
+    assert.ok(!reused.startsWith(cacheDir), 'the match plays its own copy of the cached build')
+    assert.ok(reused.startsWith(lastVars().OUT), 'the copy lives in the match scratch')
 
     const forced = await post(base, { a: 'run:alpha', b: 'boss', rebuild: true })
     assert.equal(forced.status, 201)

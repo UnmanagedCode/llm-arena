@@ -124,6 +124,39 @@ test('store then lookup returns a runnable dll with its sidecars', () => {
   assert.equal(cache.lookup(key), stored)
 })
 
+// A hit hands out a long-lived agent command, so it must not depend on the entry
+// still existing: the other side may compile for seconds, and prune() can evict
+// the entry in that window.
+test('checkout copies the build out of the cache, so eviction cannot break a caller', () => {
+  const root = tmp()
+  const dir = cacheEnv(root)
+  const f = fixture(root, { dll: 'compiled-A' })
+  const key = cache.keyFor(f.inputs)
+  cache.store(key, f.build)
+
+  const scratch = path.join(root, 'match', 'a')
+  const dll = cache.checkout(key, scratch)
+  assert.equal(dll, path.join(scratch, cache.OUTPUT_SUBDIR, cache.DLL), 'the caller gets its own copy')
+  assert.ok(fs.existsSync(path.join(scratch, cache.OUTPUT_SUBDIR, 'solution.runtimeconfig.json')))
+  // A copy is not a fresh build: it carries no .built marker, so it cannot be
+  // re-published as one.
+  assert.equal(fs.existsSync(path.join(scratch, cache.BUILT_MARKER)), false)
+  assert.equal(cache.store(key, scratch), null)
+
+  fs.rmSync(path.join(dir, key), { recursive: true, force: true }) // evicted mid-use
+  assert.equal(fs.readFileSync(dll, 'utf8'), 'compiled-A', 'the copy survives its entry')
+})
+
+test('checkout on a miss returns null so the caller compiles', () => {
+  const root = tmp()
+  cacheEnv(root)
+  const f = fixture(root)
+  const scratch = path.join(root, 'match', 'a')
+  assert.equal(cache.checkout(cache.keyFor(f.inputs), scratch), null)
+  assert.equal(cache.checkout(null, scratch), null)
+  assert.equal(fs.existsSync(scratch), false, 'nothing is materialised on a miss')
+})
+
 test('an entry without a dll is a miss, and store repairs it', () => {
   const root = tmp()
   const dir = cacheEnv(root)
