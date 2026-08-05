@@ -133,10 +133,18 @@ function pub(r) {
   }
 }
 
+// Enforce the ring cap. Evicting a match `discard()`s it, and discard() SIGTERMs
+// a still-running match's process group — so making room must not be able to KILL
+// somebody's in-flight game. The victim is therefore the oldest FINISHED record,
+// and a running one only when every record is running (the cap still holds, and
+// that case needs MAX_MATCHES concurrent live games to reach). This matters most
+// with the ELO arena: it starts a match per iteration, so without the preference
+// a full ring of user matches would have its oldest one killed mid-game.
 function evict() {
   while (matches.size > MAX_MATCHES) {
-    const [oldest] = matches.keys() // Map preserves insertion order
-    discard(oldest)
+    const ids = [...matches.keys()] // Map preserves insertion order: oldest first
+    const victim = ids.find((id) => matches.get(id).status !== 'running') ?? ids[0]
+    discard(victim)
   }
 }
 
@@ -327,4 +335,4 @@ function reset() {
   seq = 0
 }
 
-module.exports = { sides, resolveSide, start, get, list, logOf, replayPath, remove, reset, bus }
+module.exports = { sides, resolveSide, start, get, list, logOf, replayPath, remove, reset, bus, MAX_MATCHES }

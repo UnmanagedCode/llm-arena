@@ -2,10 +2,12 @@
 // (e.g. code-hub sending SIGTERM) does not orphan them. replay.js and match.js
 // spawn their make/java trees `detached: true` so stop()/discard() can kill the
 // whole process group — the flip side is those groups survive a parent that just
-// exits. This reaps them on the way down. Idempotent: SIGTERM then process 'exit'
-// can both fire; the second call is a no-op.
+// exits. This reaps them on the way down, after standing the ELO arena's match
+// loop down so it cannot spawn a replacement. Idempotent: SIGTERM then process
+// 'exit' can both fire; the second call is a no-op.
 const replay = require('./replay')
 const match = require('./match')
+const arena = require('./arena')
 
 let done = false
 
@@ -15,6 +17,9 @@ let done = false
 function cleanup(server) {
   if (done) return
   done = true
+  // The arena stops FIRST: it spawns matches in a loop, so reaping match children
+  // before it has stood down would let the next iteration spawn a fresh one.
+  try { arena.stop() } catch { /* not running */ }
   try { replay.stop() } catch { /* already gone */ }
   try { match.reset() } catch { /* already gone */ }
   if (server) { try { server.close() } catch { /* already closed */ } }

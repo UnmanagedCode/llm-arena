@@ -45,6 +45,18 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   played) and **Discard**. Matches are **not persisted** — reproducible from seed + sides, so
   they live only in the running server (last 20); they use no `test`/`submit` budget and never
   touch the shared `mcp/` tree.
+- **ELO Arena** — a persistent, resumable ELO ranking of bot solutions, computed by playing them
+  against each other automatically. **Start** schedules real head-to-head games one at a time
+  (least-played first, then closest rating, no immediate rematch, no seed) and folds each result
+  into the ratings; **Stop** is immediate (the in-flight match is discarded and not recorded).
+  Competitors come from run history with no registration step: every run's `submit-NNN.cs`
+  snapshot, plus — only for a **finished** run with **no submit** — its highest `test-NNN.cs`, else
+  its final `solution.cs`. New submissions join automatically at a provisional rating. Standings
+  (rating, games, W/L/D) and a recent-match log with rating deltas live-update over SSE. Ratings,
+  counts and the log persist to `harness/arena/elo.json` (`ARENA_ELO_FILE`), so the arena resumes
+  after a stop or a server restart. Unchanged sources are played from the match build cache, so a
+  rematch skips compiling. See `../docs/features.md` for the pool rule, K-factor/draw handling, and
+  the retired/unavailable states.
 - **Replay** — serve any archived replay through the CodinGame viewer (iframed). The viewer is
   reverse-proxied through the app on a relative path (`/replay/view/test.html`) so it works when
   the app is served over LAN/code-hub (which fronts only the app port, not the loopback replay
@@ -73,6 +85,10 @@ source of truth for isolation, archiving, and meta.
 | `lib/free-port.js` | Allocate an ephemeral free loopback port (shared by `replay.js` and the test fixtures). |
 | `lib/match.js` | Head-to-head matches: resolve the two sides, run `make -C mcp match` in a temp dir, keep the result in memory (ephemeral). |
 | `lib/build-cache.js` | Reuse a compiled side when its source/csproj/toolchain are unchanged, so a Re-run skips `dotnet build`. |
+| `lib/elo.js` | Pure ELO decisions: rating updates, K/provisional, pairing selection, standings order. |
+| `lib/elo-store.js` | The arena's persistent ratings + match log (`harness/arena/elo.json`), written atomically. |
+| `lib/elo-pool.js` | Which solutions are competitors (the pool rule), admission, slot-identity fingerprints, standings view. |
+| `lib/arena.js` | The arena scheduler: pair → play through `match.js` → rate → persist, one match at a time. |
 | `lib/status.js` | Toolchain versions, build state (file existence), ollama tags. |
 | `lib/manage.js` | Resume / promote / reset / build (shell out to the Makefiles). |
 | `lib/models.js` | Curated editable claude model list (`data/claude-models.json`). |
@@ -103,7 +119,8 @@ allocates an ephemeral free port per start so instances never collide; when set 
 decimal integer 1–65535 — anything else is **fatal at startup** with a one-line config error) ·
 `DOTNET` (dotnet — forwarded to `make match`) · `ARENA_BUILD_CACHE` (`0` disables match-build
 reuse) · `ARENA_BUILD_CACHE_DIR` (`mcp/.match-build-cache`; whitespace in it is **fatal at
-startup**) · `CLAUDE_MODELS_FILE` · `OLLAMA_MODELS_FILE`. Defaults resolve relative to the repo.
+startup**) · `ARENA_ELO_FILE` (`harness/arena/elo.json` — the ELO arena's ratings + match log) ·
+`CLAUDE_MODELS_FILE` · `OLLAMA_MODELS_FILE`. Defaults resolve relative to the repo.
 
 ## Backends
 
@@ -131,6 +148,7 @@ A run is launched by a backend-selected argv (the `BACKEND` seam in `harness/run
 injected via `MAKE`) stands in for the match toolchain; each test builds its own temp fixtures.
 Opt-in real-toolchain checks: `RUN_REAL_MATCH=1` (plays a real baseline-vs-baseline game),
 `RUN_REAL_REPLAY=1`. Visual check: `node debug/snap.mjs` (screenshots to `debug/screenshots/`) —
-it drives the Match tab's golden path with the fake `make`.
+it drives the Match tab's and the ELO Arena's golden paths with the fake `make` (the arena's store
+and build cache are redirected into temp dirs, so a snapshot run never writes `harness/arena/`).
 
 Known limitation: one replay server at a time; starting a new replay stops the previous.

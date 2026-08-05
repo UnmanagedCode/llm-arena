@@ -347,6 +347,77 @@ the fallback wording was taken instead.)
 and the `/replay/view/test.html` proxy path are unchanged — a match replay reaches the viewer by
 exactly the same route as an archived one.
 
+## The ELO arena: slot identity is only sound because `runs.start()` is the hole
+
+The arena (`web/lib/arena.js` + `elo{,-store,-pool}.js`) identifies a competitor by its **slot** —
+`<tag>@submit-003` / `@test-007` / `@final` — not by a hash of its source. That was a deliberate
+steer, and the pool rule is what makes it hold: submit/test snapshots are written **once** by
+`runWithBudget` (`mcp/server.js:490-497`) and thereafter only *copied* work-copy → archive
+byte-for-byte, and the `@final` entry (a run's `solution.cs`) is admitted **only for a run that has
+finished**, so nothing in the pool is a moving target. An in-progress run contributes only its
+submits — never its mutating `solution.cs`.
+
+**The one path that breaks it is tag reuse, and it is still open by decision.** `runs.start()`
+rejects a tag only when a run with that tag is *currently active* (`runs.js:27`) — it does **not**
+call `manage.claimTag`/`history.hasRun`, which is what the resume path uses (`manage.js:41-50`) —
+and `run-one.sh`'s `archive()` opens with `rm -rf runs/$TAG`. So starting a fresh run under an
+already-archived tag, or History → Delete then reusing the tag, silently replaces the bytes behind
+a slot id. Fixing `runs.start()` was explicitly left out of the arena's scope.
+
+The defense is a `fingerprint` (sha256/16 of the source) stored on each competitor as a **tamper
+detector, never as the key**: on a mismatch `elo-pool.admit()` retires the old record
+(`retired: true` + reason, kept in standings so the match log's references to it still resolve) and
+admits the new bytes at the next `#<generation>`. Don't "simplify" this into content-hash identity
+without revisiting the decision, and don't drop the fingerprint — without it an earned rating
+silently transfers to different code.
+
+Two related things worth not re-deriving:
+
+- **A resume duplicates a competitor rather than mutating one.** `RESUME_SRC` hydrates the new
+  tag's `replays/` from the source archive, so `foo-r2@submit-001` is byte-identical to
+  `foo@submit-001` and enters as a *second* competitor with its own rating. Accepted as a
+  documented wart of slot identity (content hashing would have deduped it).
+- **`unavailable` ≠ `retired`.** A deleted run leaves its competitor with ratings and log entries
+  intact but out of the schedule; `available` is derived per request from the pool scan, never
+  persisted.
+
+## The arena reuses match.js untouched — and must stand down before the match reap
+
+The loop calls `match.start()` with a side + version exactly like the Match tab, which is the whole
+reason build-cache hits work for free (an unchanged source is played via `ACMD=dotnet <copy>` with
+no `dotnet build`). It changes nothing about build inputs, key material or `match.sh`'s flags, so
+`CACHE_VERSION` is untouched.
+
+- **One match at a time**, not parallelism: concurrent `dotnet build`s contend on the shared NuGet
+  restore lock (same reason `match.sh` builds its sides sequentially), and a serial loop makes the
+  persisted log a total order with no write races on `elo.json`.
+- **`arena.stop()` runs FIRST in `shutdown.cleanup()`**, before `match.reset()`. Reversed, the reap
+  kills the current child and the still-running loop immediately spawns a replacement that nothing
+  will ever reap. It is synchronous for the same reason `replay.stop()` is: a process `exit`
+  handler can't await.
+- **The arena prunes its own matches out of `match.js`'s ring** (`KEEP_MATCHES`), so it occupies
+  ≤2 slots (in-flight + retained) rather than one per game — otherwise a long session churns 20
+  records through the shared ring in 20 games. The cost is that older arena matches aren't
+  inspectable/replayable; the persisted log carries the scores and deltas instead.
+  **This is not a reservation, and the first version of this note overclaimed it as one.** The ring
+  is shared and capped, so once the user holds ~19 matches every arena `match.start` pushes it past
+  `MAX_MATCHES` and something gets evicted regardless of `KEEP_MATCHES`. That mattered because
+  eviction is `discard()`, which **SIGTERMs a running match's process group** — so the arena could
+  kill a user's in-flight game just by needing a slot (reproduced: the oldest record, a live user
+  match, was killed and `match.get` then 404'd). `evict()` now picks the oldest **finished** record
+  and only falls back to a running one when *every* record is running (which needs `MAX_MATCHES`
+  concurrent live games). The hard cap is deliberately kept rather than letting the ring grow, so
+  the residual is: with a ring full of running matches, the oldest running one is still the victim.
+  Pinned by an arena test that fills the ring for real and holds one live user match — a test with
+  an empty ring cannot see this at all.
+- **A failed match counts toward `MAX_CONSECUTIVE_FAILURES`; a scoreless one does not.** A match
+  that ran but reported no scores (a `failCause`) is logged `unrated` and is not a toolchain
+  problem; a match that *failed* is, and after N in a row the arena stops with `lastError` rather
+  than spinning. A bot that merely crashed mid-game still has the lower score, so it loses
+  normally — only the **absence** of scores is unrated.
+- **No seed is passed.** With a fixed seed every rematch of a pair would replay one identical game
+  and add no information; the engine picking a fresh game each time is the point.
+
 ## Transcript rendering is node, shared by archive + web
 
 `harness/render-transcript.js` (`parseRecords`/`blocksToMarkdown`, ported from `jsonl_to_md.py`)

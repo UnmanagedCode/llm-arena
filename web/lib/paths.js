@@ -59,6 +59,9 @@ module.exports = function paths() {
     DOTNET: process.env.DOTNET || 'dotnet',
     BUILD_CACHE: process.env.ARENA_BUILD_CACHE !== '0', // '0' disables reuse AND writes
     BUILD_CACHE_DIR: buildCacheDir(MCP_DIR),
+    // The ELO arena's persistent ratings + match log (lib/elo-store.js). Lives
+    // under harness/ beside the other run state, and is gitignored there.
+    ELO_FILE: process.env.ARENA_ELO_FILE || path.join(HARNESS_DIR, 'arena', 'elo.json'),
     CLAUDE: process.env.CLAUDE || '',
     OLLAMA_URL: process.env.OLLAMA_URL || 'http://localhost:11434',
     REPLAY_PORT: replayPort(), // see above: explicit override, or null → replay.js allocates

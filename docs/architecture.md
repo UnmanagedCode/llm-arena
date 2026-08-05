@@ -163,6 +163,55 @@ same ready-made-command path the boss side uses, so `match.sh` needs no hit logi
   a build was still writing is never published.
 - `rebuild: true` (`POST /api/matches`) skips the lookup but still stores.
 
+## ELO arena
+
+Four modules, split by responsibility, over the existing match path:
+
+| Module | Responsibility |
+|---|---|
+| `web/lib/elo.js` | Pure decisions: `expected`/`kFor`/`applyResult`/`pickPair`/`rank` + the tuning constants. No disk, no clock. |
+| `web/lib/elo-store.js` | `elo.json` load/save (atomic, versioned), `appendMatch` + the `MAX_HISTORY` trim. |
+| `web/lib/elo-pool.js` | Disk discovery (`scanPool`), admission + slot-identity policing (`admit`), the read-only standings `view`, and `sideFor` (competitor → Match side + version). |
+| `web/lib/arena.js` | The scheduler loop; the only writer of the store. Exposes `start`/`stop`/`status`/`bus`. |
+
+**Loop** (one iteration): `scanPool()` → `admit()` (persist + emit if anything changed) →
+`view()` → `elo.pickPair()`; nothing to pair → set `idleReason`, sleep `IDLE_POLL_MS`, rescan.
+Otherwise `match.start({a,aVersion,b,bVersion})` — **the unmodified Match path**, so
+`build-cache` applies for free and an unchanged source is played via `ACMD=` with no compile —
+then await the match's `status:<id>` bus event, classify, `elo.applyResult`, `appendMatch`, `save`,
+emit. The in-flight match's `log:<id>` events are forwarded to the arena's own `log` event.
+
+- **One match at a time, by decision.** Two concurrent `dotnet build`s contend on the shared NuGet
+  restore lock (the reason `match.sh` builds its two sides sequentially), the same box runs LLM
+  harness runs, and a serial loop makes the match log a total order with no write races on
+  `elo.json`.
+- **`stop()` is synchronous** (so `lib/shutdown.js` can call it from a process `exit` handler, and
+  it runs *before* `match.reset()` there — otherwise the next iteration would spawn a replacement
+  child after the reap). It discards the in-flight match, which is therefore **not recorded**;
+  `discard()` still harvests its finished builds into the cache. A cancellable `sleep` makes Stop
+  immediate even mid-idle.
+- **Failure handling**: a match that produced no scores is logged `unrated`. A match that *failed*
+  also counts toward `MAX_CONSECUTIVE_FAILURES`, after which the arena stops with `lastError` set
+  rather than spinning on a broken toolchain. Any thrown error backs off `ERROR_BACKOFF_MS`.
+- **`KEEP_MATCHES`** bounds how many matches the **arena itself** leaves in `match.js`'s shared
+  `MAX_MATCHES` ring (its in-flight one plus the one it retains, so ≤2), instead of one per game.
+  It does **not** reserve slots: the ring is shared, so once the user's own matches nearly fill it,
+  each arena match still pushes it over the cap and evicts the oldest record. What is guaranteed is
+  that the victim is never a **running** match unless every record in the ring is running —
+  `match.js`'s `evict()` prefers the oldest finished one, because `discard()` SIGTERMs a running
+  match's process group.
+- **Identity is the slot, not the bytes** — `<tag>@submit-NNN` / `@test-NNN` / `@final`, with a
+  `#<generation>` suffix after a reuse. That is sound because snapshots are written once by
+  `runWithBudget` and thereafter only copied (work copy → archive) byte-for-byte, and the `@final`
+  entry is admitted only for a run that has stopped writing. The one hole is **tag reuse**:
+  `runs.start()` rejects a tag only when a run with it is currently *active*, so a fresh run under
+  an archived tag (or Delete-then-reuse) replaces the bytes behind a slot. Each competitor
+  therefore stores a `fingerprint` (sha256/16 of its source) as a **tamper detector**: a mismatch
+  retires the old record (kept, so log references stay valid) and admits the new bytes at the next
+  generation. See [.wiki/web-server.md](../.wiki/web-server.md).
+- Nothing here changes build inputs, key material or `match.sh`'s flags, so `CACHE_VERSION` is
+  unaffected.
+
 ## On-disk state
 
 - `harness/runs/<tag>/` — the central archive store (contract in
@@ -175,6 +224,13 @@ same ready-made-command path the boss side uses, so `match.sh` needs no hit logi
 - `mcp/.match-build-cache/<key>/` — reusable match builds (gitignored, `ARENA_BUILD_CACHE_DIR`).
   Deliberately outlives the server process: a Re-run after a restart must not recompile. Safe to
   delete by hand at any time (the next match rebuilds).
+- `harness/arena/elo.json` — the ELO arena's ratings + match log (gitignored, `ARENA_ELO_FILE`).
+  One JSON object: `{version, updatedAt, competitors:{<id>:{…}}, matches:[…]}`, `matches` capped at
+  `elo-store.MAX_HISTORY` (newest last). Written by copy-to-`.tmp-…`-then-`rename`, so a reader
+  never sees a partial store. `version` is `elo-store.SCHEMA_VERSION`; a store that is unparseable
+  or carries an unknown version is **refused loudly** (both read and start) instead of being
+  replaced with an empty one — the message says to move it aside. Deliberately outlives the server:
+  the arena resumes its ratings across restarts.
 - `web/data/claude-models.json` — the curated editable claude model list.
 
 All web paths are overridable via env (see web/README.md) — the seam tests use.
@@ -202,6 +258,13 @@ All web paths are overridable via env (see web/README.md) — the seam tests use
   the compile that produced nothing. `matchEnv()` in the match tests sets `ARENA_BUILD_CACHE=0` by
   default so a host with a real `dotnet` can't silently turn a second match into a cache hit; the
   cache tests opt in with `ARENA_BUILD_CACHE=1` + a per-test `ARENA_BUILD_CACHE_DIR`.
+- Arena tests drive the real loop against those same seams (`MAKE`, `DOTNET`) with a per-test
+  `ARENA_ELO_FILE`, and assert on the store **on disk**. `arena.whenIdle()` resolves once the loop
+  has exited (so a test never races a half-finished iteration) and `arena.reset()` drops all
+  in-memory state — together they simulate a server restart, which is how the resume-after-restart
+  path is pinned. `FAKE_MAKE_SCORES='5,5'` is the draw path, `FAKE_MAKE_FAIL` the unrated/failure
+  path, and `FAKE_MAKE_HANG` a match that never finishes (so Stop's discard can be observed). The
+  pure modules (`elo.js` rating math + pairing) are tested with no fixtures at all.
 - Replay tests reuse that fake as a stand-in ReplayServer: `FAKE_MAKE_REPLAY=<status>` makes the
   `replay` target bind `PORT` and answer with that status, then hang until killed — `200` for a
   healthy server (the concurrency tests read `FAKE_MAKE_LOG` to check every spawned child's

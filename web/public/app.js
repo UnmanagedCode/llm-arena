@@ -39,6 +39,8 @@ function showTab(name) {
   if (name === 'build') loadStatus()
   if (name === 'live') loadActive()
   if (name === 'match') { loadMatchSides(); loadMatches() }
+  if (name === 'arena') openArena()
+  else closeArena()
 }
 
 // ---- start form + models ----
@@ -591,6 +593,108 @@ function renderMatch(m) {
     } catch (e) { msg.textContent = e.message; msg.className = 'msg err' }
   }
 }
+
+// ---- ELO arena ----
+// The arena schedules head-to-head matches on its own and persists ratings, so
+// this view is a thin renderer over one SSE stream: `state` on connect, `update`
+// after every admission/result, `log` for the running match's output.
+let arenaStream = null
+
+function openArena() {
+  if (arenaStream) return
+  const es = new EventSource('/api/arena/stream')
+  arenaStream = es
+  es.addEventListener('state', (e) => renderArena(JSON.parse(e.data)))
+  es.addEventListener('update', (e) => renderArena(JSON.parse(e.data)))
+  es.addEventListener('log', (e) => {
+    const out = $('#arena-output')
+    out.textContent += JSON.parse(e.data)
+    // Keep the pane bounded: the arena runs for hours.
+    if (out.textContent.length > 40000) out.textContent = out.textContent.slice(-20000)
+    out.scrollTop = out.scrollHeight
+  })
+  es.onerror = () => { /* server closed; reopened on the next tab visit */ }
+}
+
+function closeArena() {
+  if (!arenaStream) return
+  arenaStream.close()
+  arenaStream = null
+}
+
+function arenaCompetitorCell(c) {
+  const label = c.label || c.id
+  const flags = [
+    c.provisional ? '<span class="badge prov">provisional</span>' : '',
+    c.retired ? `<span class="badge off" title="${esc(c.retiredReason || '')}">retired</span>` : '',
+    !c.retired && !c.available ? '<span class="badge off" title="its source is no longer on disk">unavailable</span>' : '',
+  ].join('')
+  return `${esc(label)} ${flags}`
+}
+
+function arenaLogRow(m) {
+  const at = esc((m.at || '').replace('T', ' ').slice(0, 19))
+  if (m.result === 'unrated') {
+    return `<li><span>${esc(m.aLabel || m.a)} vs ${esc(m.bLabel || m.b)}</span>
+      <span class="badge off" title="${esc(m.reason || '')}">unrated</span></li>`
+  }
+  const sign = (n) => (n > 0 ? `+${n}` : String(n))
+  const outcome = m.result === 'draw' ? 'draw' : `${esc(m.result === 'a' ? m.aLabel || m.a : m.bLabel || m.b)} won`
+  return `<li><span>${esc(m.aLabel || m.a)} ${esc(m.scores ? m.scores.a : '?')} – ${esc(m.scores ? m.scores.b : '?')} ${esc(m.bLabel || m.b)}
+    <br /><small>${at} · ${outcome} · ${esc(sign(m.delta.a))} / ${esc(sign(m.delta.b))}</small></span></li>`
+}
+
+function renderArena(s) {
+  $('#arena-status').textContent = s.running ? 'running' : 'stopped'
+  $('#arena-status').className = `badge ${s.running ? 'running' : 'off'}`
+  $('#arena-headline').textContent = s.running ? 'Arena running' : 'Arena stopped'
+  $('#arena-start').hidden = s.running
+  $('#arena-stop').hidden = !s.running
+
+  const cur = $('#arena-current')
+  if (s.current) cur.textContent = `Playing: ${s.current.aLabel} vs ${s.current.bLabel}`
+  else if (s.idleReason) cur.textContent = s.idleReason
+  else cur.textContent = s.updatedAt ? `Last updated ${s.updatedAt.replace('T', ' ').slice(0, 19)}` : ''
+
+  const msg = $('#arena-msg')
+  if (s.lastError) { msg.textContent = s.lastError; msg.className = 'msg err' }
+  else if (!msg.dataset.sticky) { msg.textContent = ''; msg.className = 'msg' }
+
+  const warn = $('#arena-warnings')
+  warn.hidden = !(s.warnings && s.warnings.length)
+  if (!warn.hidden) {
+    warn.textContent = `Retired (source bytes changed under the slot): ${s.warnings.map((w) => w.id).join(', ')}`
+  }
+
+  const rows = s.competitors || []
+  $('#arena-empty').hidden = rows.length > 0
+  $('#arena-standings tbody').innerHTML = rows.map((c) => `<tr class="${c.retired ? 'retired' : ''}">
+    <td>${esc(c.rank ?? '—')}</td><td>${arenaCompetitorCell(c)}</td>
+    <td>${esc(c.rating)}</td><td>${esc(c.games)}</td>
+    <td>${esc(c.wins)}</td><td>${esc(c.losses)}</td><td>${esc(c.draws)}</td>
+    <td>${esc((c.lastPlayed || '').replace('T', ' ').slice(0, 19) || '—')}</td></tr>`).join('')
+
+  const log = s.matches || []
+  $('#arena-log').innerHTML = log.length ? log.map(arenaLogRow).join('') : '<li class="msg">No matches yet.</li>'
+}
+
+$('#arena-start').addEventListener('click', async () => {
+  const msg = $('#arena-msg')
+  msg.dataset.sticky = '1'
+  msg.textContent = 'Starting…'; msg.className = 'msg'
+  try {
+    renderArena(await api('/api/arena/start', { method: 'POST' }))
+    delete msg.dataset.sticky
+    msg.textContent = ''
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err' }
+})
+$('#arena-stop').addEventListener('click', async () => {
+  const msg = $('#arena-msg')
+  try {
+    renderArena(await api('/api/arena/stop', { method: 'POST' }))
+    delete msg.dataset.sticky
+  } catch (e) { msg.textContent = e.message; msg.className = 'msg err' }
+})
 
 // ---- build / status ----
 async function loadStatus() {

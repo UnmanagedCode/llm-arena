@@ -14,6 +14,7 @@
       <button data-tab="live">Live</button>
       <button data-tab="history">History</button>
       <button data-tab="match">Match</button>
+      <button data-tab="arena">ELO&nbsp;Arena</button>
       <button data-tab="build">Build&nbsp;/&nbsp;Status</button>
     </nav>
   </header>
@@ -224,6 +225,56 @@
           <iframe id="match-frame" hidden></iframe>
           <pre id="match-log" class="code output"></pre>
         </div>
+      </div>
+    </section>
+
+    <!-- ELO ARENA -->
+    <section id="tab-arena" class="tab">
+      <h2>ELO Arena</h2>
+      <div class="card">
+        <div class="row between">
+          <h3 id="arena-headline">Stopped</h3>
+          <span id="arena-status" class="badge"></span>
+        </div>
+        <div class="row">
+          <button id="arena-start" class="primary">Start</button>
+          <button id="arena-stop" class="danger" hidden>Stop</button>
+          <span id="arena-msg" class="msg"></span>
+        </div>
+        <p id="arena-current" class="msg"></p>
+        <p id="arena-warnings" class="msg err" hidden></p>
+        <p class="msg">Competitors are every run's <code>submit-NNN</code> snapshot, plus — for a
+          finished run with no submit — its latest <code>test-NNN</code> snapshot, else its final
+          <code>solution.cs</code>. New submissions join automatically at a provisional rating.
+          Matches are played without a seed, so a rematch is a new game; ratings, games and the
+          match log persist across restarts.</p>
+      </div>
+
+      <!-- aside first: .split's fixed-width column is the FIRST grid child, and the
+           standings table is the wide one. -->
+      <div class="split">
+        <aside class="card">
+          <h3>Recent matches</h3>
+          <ul id="arena-log" class="list"></ul>
+        </aside>
+        <div class="card grow">
+          <h3>Standings</h3>
+          <div class="table-scroll">
+            <table id="arena-standings">
+              <thead><tr>
+                <th>#</th><th>competitor</th><th>rating</th><th>games</th>
+                <th>W</th><th>L</th><th>D</th><th>last played</th>
+              </tr></thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <p id="arena-empty" class="msg" hidden>No competitors yet — archive a run with a submit snapshot.</p>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Current match output</h3>
+        <pre id="arena-output" class="code output"></pre>
       </div>
     </section>
 
