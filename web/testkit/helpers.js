@@ -1,9 +1,11 @@
 // Shared test fixtures. Every test builds its own temp dirs (no shared globals)
 // so tests pass in any order. HARNESS_DIR always points at the REAL harness so
-// the actual run-one.sh / write-meta.js / render-transcript.js are exercised.
+// the actual run-one.sh / write-meta.js / render-transcript.js are exercised —
+// that's a READ-only pointer, not a write target, so it's exempt from the
+// assertManaged() write-guard below.
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
+const { tmp: safeTmp, assertManaged } = require('../../testkit/safe-tmp')
 const { freePort } = require('../lib/free-port') // same allocator replay.js uses
 
 const REPO = path.resolve(__dirname, '..', '..')
@@ -13,11 +15,12 @@ const FAKE_MAKE = path.join(__dirname, 'fake-make.js')
 const FAKE_DOTNET = path.join(__dirname, 'fake-dotnet.js')
 
 function tmp(prefix = 'arena-web-') {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  return safeTmp(prefix)
 }
 
 // A minimal mcp tree run-one.sh can rsync + `make reset` + `make replay`.
 function fakeMcp(root) {
+  assertManaged(root, 'fakeMcp')
   const mcp = path.join(root, 'mcp')
   fs.mkdirSync(path.join(mcp, 'solution'), { recursive: true })
   fs.mkdirSync(path.join(mcp, 'baseline'), { recursive: true })
@@ -57,6 +60,7 @@ function fakeMcp(root) {
 
 // A checked-in-style prompt file so run-one.sh needn't `make prompt` the repo.
 function fakePrompt(root) {
+  assertManaged(root, 'fakePrompt')
   const p = path.join(root, 'prompt.md')
   fs.writeFileSync(p, 'fake prompt\n')
   return p
@@ -64,6 +68,7 @@ function fakePrompt(root) {
 
 // Set the lib env for a run against fake mcp + fake claude, archiving to RUNS_DIR.
 function runEnv(root, extra = {}) {
+  assertManaged(root, 'runEnv')
   const runsDir = path.join(root, 'runs')
   const logsDir = path.join(root, 'logs')
   const workRoot = path.join(root, 'work')
@@ -94,6 +99,7 @@ function clearEnv() {
 
 // Seed an archived run dir (meta.json + optional extras) under runsDir.
 function seedRun(runsDir, tag, meta = {}, extras = {}) {
+  assertManaged(runsDir, 'seedRun')
   const d = path.join(runsDir, tag)
   fs.mkdirSync(d, { recursive: true })
   const full = { tag, model: 'opus', backend: 'claude', result: 'success', num_turns: 5, cost_usd: 0.5, finished: '2026-07-16T10:00:00Z', tools: {}, tests: { count: 1, scores: ['Solution: 3, boss: 1'], last: 'Solution: 3, boss: 1' }, submits: { count: 0, scores: [], last: null }, counters: null, session_id: 'sess-seed', ...meta }

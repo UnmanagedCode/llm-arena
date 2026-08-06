@@ -1,13 +1,13 @@
 const { test } = require('node:test')
 const assert = require('node:assert')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { spawnSync } = require('child_process')
 const { writeMeta } = require('./summarize')
+const { tmp } = require('../testkit/safe-tmp')
 
 function fixtureDir() {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'wm-'))
+  const dir = tmp('wm-')
   fs.writeFileSync(path.join(dir, 'transcript.jsonl'), [
     JSON.stringify({ type: 'system', subtype: 'init', model: 'claude-sonnet-5', session_id: 's1' }),
     JSON.stringify({ type: 'result', subtype: 'success', num_turns: 3, total_cost_usd: 0.5, duration_ms: 60000 }),
