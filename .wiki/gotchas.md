@@ -76,3 +76,20 @@ drops `--max-budget-usd` entirely — an uncapped run. Only an *unset* var defau
 launched with is recorded as `meta.max_budget` (`null` = uncapped/unknown); `web/lib/runs.js` only
 sets `MAX_BUDGET` when the caller passed a non-empty value, so omitting it means "harness default",
 not "uncapped".
+
+## Temp-dir fixtures: `testkit/safe-tmp.js` is the only thing allowed to delete them
+
+Every test fixture root (`tmp()` in `web/testkit/helpers.js`, the harness `wm-`/`sum-`/`runs-`
+fixtures, the `harness/playwright/*.mjs` UI scripts) is created through the single shared
+`testkit/safe-tmp.js` module (repo root), not raw `fs.mkdtempSync`. Its `tmp(prefix)` registers the
+resolved path in an in-memory registry; a `process.on('exit')` hook is the *only* deletion path, and
+it only ever iterates that registry — there is no `readdir(os.tmpdir())`/glob anywhere in it, so a
+directory is never a deletion candidate merely because its name matches a known prefix (that would
+let a concurrently-running sibling test process's live fixtures get deleted out from under it). Each
+removal re-validates realpath + direct-child-of-tmpdir + exact mkdtemp shape + not-a-symlink
+immediately before `rmSync`, and skips (doesn't throw) only on ENOENT (already gone).
+`assertManaged(dir, label)` is the companion write-guard: `runEnv`/`fakeMcp`/`fakePrompt`/`seedRun`
+in `web/testkit/helpers.js` call it before writing, so passing a non-tmp() root (e.g. `REPO`,
+`process.cwd()`) throws instead of silently writing into the live repo. Do not add a second
+mkdtemp-and-forget call site, and never add a "sweep stale/orphaned dirs from previous runs"
+feature to this module even as an opt-in — pre-existing orphans are handled out-of-band.
