@@ -240,6 +240,33 @@ function remove(name, mcpDir) {
   return read(mcpDir)
 }
 
+// Re-resolve the SHARED mcp tree after a roster edit, so the surfaces that read
+// the shared manifest — match.js's boss side — are coherent with the file that
+// was just written. Every mutating route calls this.
+//
+// Why here and not lazily at match-start: `bossCommand()` runs inside
+// `match.start()`, and compiling there would stall a match launch; doing it on
+// the edit puts the cost where the user expects it and surfaces a broken build
+// immediately instead of at the next run launch. It is normally free — a
+// snapshot already played in a Match or by the arena is a build-cache hit.
+//
+// There is no race with a live run: a run reads its own .work/<tag> copy's
+// manifest, which was resolved at ITS launch and is never re-read from here.
+//
+// Failure is REPORTED, NOT FATAL, and the roster edit is kept: the write already
+// succeeded and is valid, and a host with no usable dotnet must still be able to
+// curate the roster (the launch path fails loudly on its own). Callers surface
+// the returned error so a boss that cannot be resolved is visible at edit time
+// rather than as a puzzling 422 on the Match tab.
+function refresh(mcpDir) {
+  try {
+    prepare(mcpDir, { quiet: true })
+    return { ok: true, error: null }
+  } catch (e) {
+    return { ok: false, error: e.message }
+  }
+}
+
 // --- launch-time resolution --------------------------------------------------
 
 class PrepareError extends Error {}
@@ -373,6 +400,6 @@ function readManifest(mcpDir) {
 
 module.exports = {
   read, readRaw, candidates, promote, setRoles, remove,
-  prepare, commandFor, readManifest, describeValue, fingerprint,
+  prepare, refresh, commandFor, readManifest, describeValue, fingerprint,
   registryPath, resolvedPath, PrepareError, SELF,
 }

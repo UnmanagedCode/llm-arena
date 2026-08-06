@@ -215,7 +215,12 @@ self-contained, and reaching up into `web/lib` would break that isolation. It ca
 (`web/test/mcp-opponent-resolve.test.js`).
 
 `match.js`'s `boss` side resolves the roster's `submitOpponent`, not the entry literally named
-`boss`, so the Match tab and `submit` cannot disagree about who the boss is.
+`boss`, so the Match tab and `submit` cannot disagree about who the boss is. Because that read hits
+the **shared** tree's manifest — which a web run never touches, since it prepares its own copy —
+every mutating `/api/opponents` route calls `opponents.refresh()` afterwards, keeping the Match tab
+coherent the moment the roster changes. That refresh is non-fatal (the edit stands; the outcome
+rides back as `prepare: {ok, error}`), so a host without a usable .NET SDK can still curate the
+roster while the launch path keeps failing loudly.
 
 `run-one.sh` passes the manifest to `write-meta.js --opponents`, and `summarize.js` records it as
 `meta.opponents` — a reference contributes its run tag, snapshot id and source fingerprint, not its

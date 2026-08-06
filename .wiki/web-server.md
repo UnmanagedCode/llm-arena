@@ -359,6 +359,28 @@ manifest whose `sourceHash` ≠ sha256 of the `opponents.json` it just read; a r
 current entry then fails loudly. Without the hash, editing the roster mid-session would leave the
 shared tree quietly playing the previous one.
 
+**What `sourceHash` does NOT cover, and why that's accepted.** It hashes `opponents.json`'s bytes
+only — not the referenced `replays/submit-NNN.cs`. So editing a snapshot's source in place leaves
+the manifest "current" while its `cmd` still points at the dll built from the old bytes. This only
+affects readers of an *existing* manifest (`match.js`'s boss side); a real `prepare()` is unaffected,
+because the build-cache key hashes the source and a changed snapshot is a miss that rebuilds
+(pinned by "changed snapshot bytes rebuild rather than serving the stale binary"). It is accepted
+because snapshot archives are effectively append-only: `runWithBudget` writes `<kind>-NNN.cs` once
+and every later path only *copies* it byte-for-byte — the same append-only property the ELO arena's
+slot identity rests on. If that ever stops being true, hash the referenced sources into
+`sourceHash` too rather than adding a second staleness check.
+
+**Every mutating opponents route re-resolves the shared tree** (`opponents.refresh()` in
+`routes/opponents.js`), because `bossCommand()` reads the *shared* `MCP_DIR` manifest while a web
+run only ever prepares its own `.work/<tag>` copy. Without it, promote → designate boss → Match tab
+422s, and "start a run" does not clear it. Resolving at edit time rather than lazily in
+`match.start()` keeps a compile out of the match-launch path and surfaces a broken build
+immediately; there is no race with a live run, whose manifest was fixed at its own launch. The
+refresh is **non-fatal**: a host with no usable dotnet must still be able to curate the roster (the
+launch path fails loudly on its own), so the edit stands and the outcome rides back on the
+response's `prepare: {ok, error}`, which the UI reports. The residual 422 in `bossCommand()` is
+therefore the hand-edited / failed-build case only, and its message says to re-resolve *this* tree.
+
 `resolve.mjs` is a **second, tiny implementation** of the same read, not a shared import, and that
 is the point: `server.js` resolves everything relative to its own directory so a `.work/<tag>` copy
 is self-contained — importing `web/lib/opponents.js` would break exactly that. It has its own tests

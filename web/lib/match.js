@@ -62,7 +62,11 @@ function bossCommand() {
   if (!cmd) {
     const entry = opponents.describeValue(cfg.registry[name])
     if (entry && entry.kind === 'snapshot') {
-      throw new HttpError(422, `boss '${name}' references run '${entry.run}' snapshot '${entry.snapshot}', which has not been built yet — start a run (or \`make -C mcp build-bot\`) to resolve it`)
+      // Only re-resolving the SHARED mcp tree fixes this — starting a run
+      // resolves that run's own copy and leaves this manifest untouched. The
+      // Opponents routes do it on every edit, so this is the hand-edited /
+      // failed-build case.
+      throw new HttpError(422, `boss '${name}' references run '${entry.run}' snapshot '${entry.snapshot}', which is not resolved in ${pathsFn().MCP_DIR} — re-save the roster from the Opponents tab, or run \`node web/lib/prepare-opponents.js mcp\``)
     }
     throw new HttpError(422, `boss '${name}' is not defined in opponents.json`)
   }

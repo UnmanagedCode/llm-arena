@@ -118,8 +118,12 @@ rm -rf "$w"
 mkdir -p "$WORK_ROOT" "$RUNS_DIR" "$(dirname "$LOG")"
 # opponents/{resolved.json,bin/} are launch-time build products: excluded so this
 # copy is resolved fresh below rather than inheriting the source tree's binaries.
+# .match-build-cache/ is the SHARED cache (build-cache.js resolves it from the
+# real mcp dir, never from this copy), so copying it in would be pure waste —
+# never read here, and thrown away with the workdir.
 rsync -a --exclude 'replays/' --exclude 'runs/' --exclude '.counters.json' \
       --exclude 'test.std*.txt' --exclude '.git/' --exclude '.work/' \
+      --exclude '.match-build-cache/' \
       --exclude 'opponents/resolved.json' --exclude 'opponents/bin/' "$MCP_SRC/" "$w/"
 
 if [ -n "$RESUME_SID" ]; then

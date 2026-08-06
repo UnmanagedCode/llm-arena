@@ -656,7 +656,7 @@ function renderOpponents() {
       try {
         oppState = await api(`/api/opponents/${encodeURIComponent(name)}`, { method: 'DELETE' })
         renderOpponents()
-        oppMsg(`removed ${name}`)
+        reportSaved(`removed ${name}`)
       } catch (e) { oppMsg(e.message, 'msg err') }
     }
   })
@@ -666,11 +666,20 @@ async function saveRoles(body) {
   try {
     oppState = await api('/api/opponents/roles', { method: 'PUT', body })
     renderOpponents()
-    oppMsg('saved — applies to the next run')
+    reportSaved('saved — applies to the next run')
   } catch (e) {
     renderOpponents() // snap the controls back to the persisted state
     oppMsg(e.message, 'msg err')
   }
+}
+
+// A mutating call also re-resolves the shared mcp tree. That is allowed to fail
+// without losing the edit (no dotnet, a broken snapshot), so say so — otherwise
+// the only symptom is a 422 on the Match tab later.
+function reportSaved(text) {
+  const p = oppState && oppState.prepare
+  if (p && !p.ok) return oppMsg(`${text}, but resolving opponents failed: ${p.error}`, 'msg err')
+  oppMsg(text)
 }
 
 function renderOppCandidates() {
@@ -705,7 +714,7 @@ $('#opp-promote').addEventListener('submit', async (e) => {
       body: { name: $('#opp-name').value.trim(), run: $('#opp-run').value, snapshot: $('#opp-snapshot').value },
     })
     renderOpponents()
-    oppMsg(`promoted ${$('#opp-name').value.trim()} — available to the next run`)
+    reportSaved(`promoted ${$('#opp-name').value.trim()} — available to the next run`)
   } catch (err) { oppMsg(err.message, 'msg err') }
 })
 

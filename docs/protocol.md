@@ -105,9 +105,13 @@ they are reproducible from `seed` + the two sides.
 |---|---|---|
 | `GET /api/opponents` | — | `{registry:[<entry>], testAvailable:[name], submitOpponent, self:"self"}` |
 | `GET /api/opponents/candidates` | — | `[{tag,status,model,snapshots:[{id,kind,attempt,label}]}]` — runs with at least one `submit-NNN` source snapshot, newest snapshot first |
-| `POST /api/opponents` | `{name,run,snapshot}` | `201` the roster; promotes a run's submit snapshot as a reference |
-| `PUT /api/opponents/roles` | `{submitOpponent?,testAvailable?}` | the roster |
-| `DELETE /api/opponents/:name` | — | the roster |
+| `POST /api/opponents` | `{name,run,snapshot}` | `201` the roster + `prepare`; promotes a run's submit snapshot as a reference |
+| `PUT /api/opponents/roles` | `{submitOpponent?,testAvailable?}` | the roster + `prepare` |
+| `DELETE /api/opponents/:name` | — | the roster + `prepare` |
+
+Every **mutating** route re-resolves the shared `MCP_DIR` afterwards (so the Match tab's `boss`
+side is coherent at once) and reports the outcome as `prepare: {ok, error}` on the response.
+A failed resolution is **not** an error status: the roster edit already succeeded and stands.
 
 `<entry>` = `{name, kind:"command"|"snapshot"|"invalid", cmd, run, snapshot, fingerprint, available}`.
 `available` is derived per request (`false` for a reference whose run/snapshot is gone), never persisted.

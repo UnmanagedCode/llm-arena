@@ -284,13 +284,14 @@ test('the boss side follows submitOpponent, not the entry named "boss"', async (
   const { vars } = JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').pop())
   assert.equal(vars.BCMD, 'python3 config/Rival.py')
 
-  // A designated boss that is a reference has no command until a launch (or
-  // `make -C mcp build-bot`) resolved it — that must be a loud 422, not the
-  // silent fallback to whatever is named "boss".
+  // A designated boss that is a reference the shared tree has not resolved (a
+  // hand edit, or a build that failed) must be a loud 422, not a silent fallback
+  // to whatever is named "boss". The message names the action that actually
+  // fixes it — re-resolving THIS tree; starting a run only resolves its own copy.
   seedRun(runsDir, 'beta', {}, { replays: { 'submit-001.cs': 'class B{}' } })
   require('../lib/opponents').promote({ name: 'beta-s1', run: 'beta', snapshot: 'submit-001' })
   require('../lib/opponents').setRoles({ submitOpponent: 'beta-s1' })
-  assert.throws(() => match.start({ a: 'run:alpha', b: 'boss' }), /has not been built yet/)
+  assert.throws(() => match.start({ a: 'run:alpha', b: 'boss' }), /not resolved in .*prepare-opponents/s)
   assert.equal(match.sides().find((s) => s.value === 'boss'), undefined, 'and it drops out of the side list')
 })
 

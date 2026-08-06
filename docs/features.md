@@ -62,6 +62,9 @@ Start it with `make web` (default http://localhost:8930). Tabs:
     "snapshot":"submit-003"}`), not a copy: the run archive stays the source of truth, so the
     opponent tracks that snapshot rather than freezing a duplicate of it. A reference whose run or
     snapshot has since been deleted is badged **unavailable** rather than hidden.
+  - A roster edit takes effect on the **Match tab immediately** (the shared tree is re-resolved on
+    every edit; if that resolution fails — no .NET SDK, a broken snapshot — the edit is kept and
+    the reason is shown beside it).
   - Roster edits apply to the **next** run: a run resolves its opponents once at launch (into its
     own isolated copy), so a running run is unaffected. That resolution compiles a promoted
     opponent through the **same build cache the Match tab uses**, so an opponent whose source has

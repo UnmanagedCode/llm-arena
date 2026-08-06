@@ -3,18 +3,21 @@ const { test, afterEach } = require('node:test')
 const assert = require('node:assert')
 const fs = require('fs')
 const path = require('path')
-const { tmp, clearEnv, seedRun, fakeMcp } = require('../testkit/helpers')
+const { tmp, clearEnv, seedRun, fakeMcp, FAKE_DOTNET } = require('../testkit/helpers')
 const { createApp } = require('../server')
 
 afterEach(() => {
+  require('../lib/match').reset()
   require('../lib/runs').reset()
+  require('../lib/build-cache').resetToolchain()
   clearEnv()
 })
 
-function env(root) {
+function env(root, extra = {}) {
   const runsDir = path.join(root, 'runs')
   const mcp = fakeMcp(root)
-  Object.assign(process.env, { RUNS_DIR: runsDir, MCP_DIR: mcp, WORK_ROOT: path.join(root, 'work') })
+  Object.assign(process.env, { RUNS_DIR: runsDir, MCP_DIR: mcp, WORK_ROOT: path.join(root, 'work'), ...extra })
+  require('../lib/build-cache').resetToolchain()
   return { runsDir, mcp }
 }
 
@@ -108,6 +111,70 @@ test('"candidates" is routed before /:name', async () => {
     const r = await json(`${base}/api/opponents/candidates`)
     assert.equal(r.status, 200)
     assert.ok(Array.isArray(r.body))
+  })
+})
+
+// PINS: a roster edit leaves the SHARED mcp tree resolved, so the Match tab's
+// boss side works immediately. Before this, promote+designate produced a 422 on
+// the Match tab that only a manual re-prepare could clear.
+test('a mutating edit re-resolves the shared tree, so the Match boss is playable at once', async () => {
+  const root = tmp()
+  const buildLog = path.join(root, 'builds.log')
+  const { runsDir, mcp } = env(root, {
+    DOTNET: FAKE_DOTNET,
+    ARENA_BUILD_CACHE: '1',
+    ARENA_BUILD_CACHE_DIR: path.join(root, 'bcache'),
+    OPP_BUILD_LOG: buildLog,
+  })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class L{}', replays: { 'submit-001.cs': 'class A{}' } })
+  const match = require('../lib/match')
+
+  await withApp(async (base) => {
+    const promoted = await json(`${base}/api/opponents`, POST({ name: 'alpha-s1', run: 'alpha', snapshot: 'submit-001' }))
+    assert.equal(promoted.status, 201)
+    assert.deepEqual(promoted.body.prepare, { ok: true, error: null })
+
+    const roles = await json(`${base}/api/opponents/roles`, PUT({ submitOpponent: 'alpha-s1' }))
+    assert.equal(roles.status, 200)
+    assert.deepEqual(roles.body.prepare, { ok: true, error: null })
+
+    // The whole point: no manual prepare, no run started — boss just resolves.
+    const cmd = require('../lib/opponents').commandFor('alpha-s1')
+    assert.match(cmd, /^dotnet \//)
+    assert.equal(match.sides().find((s) => s.value === 'boss').label, 'boss (alpha-s1)')
+    assert.doesNotThrow(() => match.resolveSide('boss'))
+    assert.equal(match.resolveSide('boss').cmd, cmd)
+
+    // Each edit re-resolves, but an unchanged source is a cache hit: one build total.
+    const builds = fs.readFileSync(buildLog, 'utf8').trim().split('\n').filter(Boolean)
+    assert.equal(builds.length, 1)
+
+    // Removing it re-resolves again and drops it from the manifest.
+    await json(`${base}/api/opponents/roles`, PUT({ submitOpponent: 'boss' }))
+    const del = await json(`${base}/api/opponents/alpha-s1`, { method: 'DELETE' })
+    assert.equal(del.status, 200)
+    assert.deepEqual(del.body.prepare, { ok: true, error: null })
+    assert.deepEqual(
+      require('../lib/opponents').readManifest(mcp).opponents.map((o) => o.name), ['boss'])
+  })
+})
+
+// PINS: a resolution failure does NOT lose the roster edit — it is reported.
+// A host with no usable dotnet must still be able to curate the roster; the
+// launch path is what fails loudly.
+test('a failed re-resolve is reported on the response, and the edit stands', async () => {
+  const root = tmp()
+  const { runsDir, mcp } = env(root, { MAKE: '/nonexistent/make', DOTNET: FAKE_DOTNET, ARENA_BUILD_CACHE: '1', ARENA_BUILD_CACHE_DIR: path.join(root, 'bcache') })
+  seedRun(runsDir, 'alpha', {}, { replays: { 'submit-001.cs': 'class A{}' } })
+
+  await withApp(async (base) => {
+    const r = await json(`${base}/api/opponents`, POST({ name: 'alpha-s1', run: 'alpha', snapshot: 'submit-001' }))
+    assert.equal(r.status, 201, 'the edit still succeeds')
+    assert.equal(r.body.prepare.ok, false)
+    assert.match(r.body.prepare.error, /alpha-s1.*build failed/s)
+    assert.deepEqual(
+      JSON.parse(fs.readFileSync(path.join(mcp, 'opponents', 'opponents.json'), 'utf8')).opponents['alpha-s1'],
+      { kind: 'snapshot', run: 'alpha', snapshot: 'submit-001' })
   })
 })
 
