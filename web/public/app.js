@@ -39,6 +39,7 @@ function showTab(name) {
   if (name === 'build') loadStatus()
   if (name === 'live') loadActive()
   if (name === 'match') { loadMatchSides(); loadMatches() }
+  if (name === 'opponents') loadOpponents()
   if (name === 'arena') openArena()
   else closeArena()
 }
@@ -593,6 +594,120 @@ function renderMatch(m) {
     } catch (e) { msg.textContent = e.message; msg.className = 'msg err' }
   }
 }
+
+// ---- opponents ----
+// The roster in mcp/opponents/opponents.json: which opponent is the boss
+// (submitOpponent) and which ones `test` may pick, plus promotion of a run's
+// submit snapshot into the registry as a REFERENCE (run tag + snapshot id).
+let oppState = null
+let oppCandidates = []
+
+function oppMsg(text, cls = 'msg') {
+  const el = $('#opp-msg')
+  el.textContent = text
+  el.className = cls
+}
+
+async function loadOpponents() {
+  try {
+    oppState = await api('/api/opponents')
+    oppCandidates = await api('/api/opponents/candidates')
+  } catch (e) { return oppMsg(e.message, 'msg err') }
+  renderOpponents()
+  renderOppCandidates()
+}
+
+// One row per registry entry plus the built-in `self` (test-only: it has no
+// fixed source, so it can be neither the boss nor removed).
+function renderOpponents() {
+  const s = oppState
+  const rows = [
+    ...s.registry.map((e) => ({ ...e, builtin: false })),
+    { name: s.self, kind: 'self', available: true, builtin: true },
+  ]
+  $('#opp-rows').innerHTML = rows.map((e) => {
+    const inTest = s.testAvailable.includes(e.name)
+    const isBoss = s.submitOpponent === e.name
+    const source = e.kind === 'snapshot'
+      ? `<code>run:${esc(e.run)}@${esc(e.snapshot)}</code>${e.fingerprint ? ` <span class="msg">${esc(e.fingerprint)}</span>` : ''}`
+      : e.kind === 'self' ? '<span class="msg">the solution playing a copy of itself</span>'
+      : `<code>${esc(e.cmd || '')}</code>`
+    // A dangling reference is badged, never hidden: the next launch fails on it,
+    // and hiding it would make that failure a surprise.
+    const warn = e.available ? '' : ' <span class="badge failed">unavailable</span>'
+    return `<tr data-name="${esc(e.name)}">
+      <td>${e.builtin ? '' : `<input type="radio" name="opp-boss" value="${esc(e.name)}"${isBoss ? ' checked' : ''} />`}</td>
+      <td><input type="checkbox" class="opp-test" value="${esc(e.name)}"${inTest ? ' checked' : ''} /></td>
+      <td>${esc(e.name)}${warn}</td>
+      <td>${source}</td>
+      <td>${e.builtin ? '' : '<button class="danger opp-remove">Remove</button>'}</td>
+    </tr>`
+  }).join('')
+
+  $$('#opp-rows input[name="opp-boss"]').forEach((el) => {
+    el.onchange = () => saveRoles({ submitOpponent: el.value })
+  })
+  $$('#opp-rows .opp-test').forEach((el) => {
+    el.onchange = () => saveRoles({ testAvailable: $$('#opp-rows .opp-test').filter((x) => x.checked).map((x) => x.value) })
+  })
+  $$('#opp-rows .opp-remove').forEach((el) => {
+    el.onclick = async () => {
+      const name = el.closest('tr').dataset.name
+      try {
+        oppState = await api(`/api/opponents/${encodeURIComponent(name)}`, { method: 'DELETE' })
+        renderOpponents()
+        oppMsg(`removed ${name}`)
+      } catch (e) { oppMsg(e.message, 'msg err') }
+    }
+  })
+}
+
+async function saveRoles(body) {
+  try {
+    oppState = await api('/api/opponents/roles', { method: 'PUT', body })
+    renderOpponents()
+    oppMsg('saved — applies to the next run')
+  } catch (e) {
+    renderOpponents() // snap the controls back to the persisted state
+    oppMsg(e.message, 'msg err')
+  }
+}
+
+function renderOppCandidates() {
+  const runSel = $('#opp-run')
+  runSel.innerHTML = oppCandidates.map((c) =>
+    `<option value="${esc(c.tag)}">${esc(c.tag)}${c.status === 'running' ? ' · running' : c.model ? ` · ${esc(c.model)}` : ''}</option>`).join('')
+  if (!oppCandidates.length) runSel.innerHTML = '<option value="">(no run has a submit snapshot)</option>'
+  runSel.onchange = renderOppSnapshots
+  renderOppSnapshots()
+}
+
+function renderOppSnapshots() {
+  const c = oppCandidates.find((x) => x.tag === $('#opp-run').value)
+  $('#opp-snapshot').innerHTML = (c ? c.snapshots : []).map((s) =>
+    `<option value="${esc(s.id)}">${esc(s.label)}</option>`).join('')
+  $('#opp-snapshot').onchange = suggestOppName
+  suggestOppName()
+}
+
+// Prefill a name that is already registry-legal (letters, digits, . _ -).
+function suggestOppName() {
+  const tag = $('#opp-run').value
+  const snap = $('#opp-snapshot').value
+  $('#opp-name').value = tag && snap ? `${tag}-${snap}` : ''
+}
+
+$('#opp-promote').addEventListener('submit', async (e) => {
+  e.preventDefault()
+  try {
+    oppState = await api('/api/opponents', {
+      method: 'POST',
+      body: { name: $('#opp-name').value.trim(), run: $('#opp-run').value, snapshot: $('#opp-snapshot').value },
+    })
+    renderOpponents()
+    oppMsg(`promoted ${$('#opp-name').value.trim()} — available to the next run`)
+  } catch (err) { oppMsg(err.message, 'msg err') }
+})
 
 // ---- ELO arena ----
 // The arena schedules head-to-head matches on its own and persists ratings, so

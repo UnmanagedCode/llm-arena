@@ -31,6 +31,10 @@ function fakeMcp(root) {
     opponents: { boss: 'python3 config/Boss.py' }, testAvailable: ['boss', 'self'], submitOpponent: 'boss',
   }))
   // reset seeds solution.cs; replay serves any path (stands in for ReplayServer.java).
+  // build-bot stands in for runner/build-bot.sh: it produces exactly what
+  // build-cache.js requires of a finished build (OUTPUT_SUBDIR/solution.dll plus
+  // the .built marker) and appends one line per invocation to $OPP_BUILD_LOG, so a
+  // test can COUNT builds directly rather than infer them from timing or output.
   fs.writeFileSync(path.join(mcp, 'Makefile'), [
     'PORT ?= 8888',
     'REPLAY ?=',
@@ -40,6 +44,12 @@ function fakeMcp(root) {
     '\t@true',
     'replay:',
     "\t@node -e 'require(\"http\").createServer((q,s)=>s.end(\"replay ok\")).listen(process.argv[1])' $(PORT)",
+    'build-bot:',
+    '\t@mkdir -p "$(OUT)/bin/Release/net8.0"',
+    '\t@cp "$(SRC)" "$(OUT)/solution.cs"',
+    '\t@cp "$(SRC)" "$(OUT)/bin/Release/net8.0/solution.dll"',
+    '\t@: > "$(OUT)/.built"',
+    '\t@[ -z "$$OPP_BUILD_LOG" ] || echo "$(NAME) $(SRC)" >> "$$OPP_BUILD_LOG"',
     '',
   ].join('\n'))
   return mcp
@@ -77,7 +87,7 @@ function runEnv(root, extra = {}) {
 function clearEnv() {
   for (const k of ['HARNESS_DIR', 'MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'CLAUDE', 'PROMPT', 'RUN_ONE_CMD', 'MAKE', 'OLLAMA_URL', 'ARENA_REPLAY_PORT', 'CLAUDE_MODELS_FILE', 'OLLAMA_MODELS_FILE', 'FAKE_BLOCK', 'FAKE_DUMP_ENV', 'RESUME_SID', 'RESUME_SRC', 'MAX_BUDGET', 'STUB_OUT', 'OPENROUTER_API_KEY', 'OPENROUTER_BASE_URL', 'OPENROUTER_AUTO_COMPACT_WINDOW',
     'FAKE_MAKE_LOG', 'FAKE_MAKE_FAIL', 'FAKE_MAKE_SCORES', 'FAKE_MAKE_HANG', 'FAKE_MAKE_REPLAY', 'FAKE_MAKE_REPLAY_LATE', 'FAKE_MAKE_REPLAY_STUBBORN', 'FAKE_MAKE_REPLAY_LINGER', 'FAKE_MAKE_NO_BUILD_OUTPUT',
-    'DOTNET', 'FAKE_DOTNET_VERSION', 'ARENA_BUILD_CACHE', 'ARENA_BUILD_CACHE_DIR', 'ARENA_ELO_FILE']) {
+    'DOTNET', 'FAKE_DOTNET_VERSION', 'ARENA_BUILD_CACHE', 'ARENA_BUILD_CACHE_DIR', 'ARENA_ELO_FILE', 'OPP_BUILD_LOG']) {
     delete process.env[k]
   }
 }

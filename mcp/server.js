@@ -23,6 +23,11 @@ import {
 } from '@modelcontextprotocol/sdk/types.js'
 import { readFileSync, writeFileSync, copyFileSync, existsSync, statSync, mkdirSync, mkdtempSync, rmSync } from 'fs'
 import { spawn } from 'child_process'
+import {
+  loadOpponentConfig as loadOpponentConfigFrom,
+  resolveOpponent as resolveOpponentIn,
+  unresolvedReason,
+} from './opponents/resolve.mjs'
 import { fileURLToPath } from 'url'
 import { dirname, join, resolve } from 'path'
 import { tmpdir } from 'os'
@@ -40,7 +45,7 @@ const REPLAY_SRC = join(HERE, 'runner', 'ReplayServer.java')
 const REPLAY_CLASS = join(HERE, 'bin', 'ReplayServer.class')
 const BIN_DIR = join(HERE, 'bin')
 const REPLAYS_DIR = join(HERE, 'replays')
-const OPPONENTS_JSON = join(HERE, 'opponents', 'opponents.json')
+const OPPONENTS_DIR = join(HERE, 'opponents')
 const DEPS_CP = join(CHALLENGE, 'target', 'deps-classpath.txt')
 const CLASSES = join(CHALLENGE, 'target', 'classes')
 const TEST_CLASSES = join(CHALLENGE, 'target', 'test-classes')
@@ -322,47 +327,17 @@ async function toolCompile() {
 // tool: test
 // ---------------------------------------------------------------------------
 
-// opponents.json configures everything about opponents:
-//   {
-//     "opponents":      { "<name>": "<agent command>", ... },  // the registry
-//     "testAvailable":  ["boss", "self", ...],   // names selectable by `test`
-//     "submitOpponent": "boss"                   // the fixed opponent for `submit`
-//   }
-// "self" is a built-in pseudo-opponent (the solution playing itself); it does
-// not need a registry entry. A legacy flat map ({ "boss": "..." }) is still
-// accepted, in which case all names plus "self" are available to test.
+// Opponent config lives in opponents/resolve.mjs — see that file for the
+// opponents.json schema (command entries vs. run-snapshot references) and for
+// why references resolve only through the launch-time resolved.json manifest.
 function loadOpponentConfig() {
-  let raw = {}
-  try {
-    raw = JSON.parse(readFileSync(OPPONENTS_JSON, 'utf8'))
-  } catch {
-    raw = {}
-  }
-
-  const structured = raw.opponents && typeof raw.opponents === 'object'
-  const registry = structured ? raw.opponents : raw
-  const names = Object.keys(registry)
-
-  let testAvailable = Array.isArray(raw.testAvailable)
-    ? raw.testAvailable
-    : [...names, 'self']
-
-  let submitOpponent =
-    typeof raw.submitOpponent === 'string'
-      ? raw.submitOpponent
-      : names.includes('boss')
-        ? 'boss'
-        : names[0]
-
-  return { registry, testAvailable, submitOpponent }
+  return loadOpponentConfigFrom(OPPONENTS_DIR)
 }
 
-// Resolve an opponent name to { cmd, name }, or null if it is unknown.
-// "self" is the only name that does not require a registry entry.
-function resolveOpponent(name, registry) {
-  if (name === 'self') return { cmd: `dotnet ${SOLUTION_DLL}`, name: 'self' }
-  if (name && registry[name]) return { cmd: registry[name], name }
-  return null
+// "self" plays a copy of the solution under test, so its command is the
+// solution's own dll — the one thing the shared resolver cannot know.
+function resolveOpponent(name, cfg) {
+  return resolveOpponentIn(name, cfg, `dotnet ${SOLUTION_DLL}`)
 }
 
 async function ensureRunnerCompiled() {
@@ -512,9 +487,12 @@ async function toolTest({ opponent, seed } = {}) {
     return errText(
       `Opponent "${choice}" is not available for test. Available: ${cfg.testAvailable.join(', ')}. (Configure testAvailable in opponents.json.)`
     )
-  const opp = resolveOpponent(choice, cfg.registry)
+  const opp = resolveOpponent(choice, cfg)
   if (!opp)
-    return errText(`Opponent "${choice}" is listed in testAvailable but not defined in opponents.json.`)
+    return errText(
+      unresolvedReason(choice, cfg) ??
+      `Opponent "${choice}" is listed in testAvailable but not defined in opponents.json.`
+    )
   return runWithBudget('test', TEST_LIMIT, { opp, seed })
 }
 
@@ -522,9 +500,10 @@ async function toolTest({ opponent, seed } = {}) {
 // submitOpponent, and draws from its own (typically smaller) budget.
 async function toolSubmit({ seed } = {}) {
   const cfg = loadOpponentConfig()
-  const opp = resolveOpponent(cfg.submitOpponent, cfg.registry)
+  const opp = resolveOpponent(cfg.submitOpponent, cfg)
   if (!opp)
     return errText(
+      unresolvedReason(cfg.submitOpponent, cfg) ??
       `submit opponent "${cfg.submitOpponent}" is not defined in opponents.json (or "self"). (Configure submitOpponent.)`
     )
   return runWithBudget('submit', SUBMIT_LIMIT, { opp, seed })

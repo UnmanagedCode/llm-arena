@@ -9,15 +9,20 @@ The one source of truth for running a single run in isolation and archiving it. 
 `harness/run-parallel.sh` (loops over it) and `web/lib/runs.js` (spawns it per run) use it.
 
 Lifecycle:
-1. `rsync` `mcp/` → `.work/<tag>/` (excludes prior run scratch); `make -s reset` in the copy.
-2. Write the copy's `mcp.json` pointing `server.js` at the copy, with `ARENA_TEST_LIMIT`/
+1. `rsync` `mcp/` → `.work/<tag>/` (excludes prior run scratch **and** `opponents/{resolved.json,
+   bin/}`, which are per-launch build products); `make -s reset` in the copy.
+2. `node ../web/lib/prepare-opponents.js <copy>` — resolve the opponent roster for this run (see
+   [Opponents](#opponents)). Non-zero exit **aborts the launch** with the EXIT trap dropped, so a
+   dangling reference leaves no empty `runs/<tag>/`.
+3. Write the copy's `mcp.json` pointing `server.js` at the copy, with `ARENA_TEST_LIMIT`/
    `ARENA_SUBMIT_LIMIT` and `ARENA_CHALLENGE_DIR` (the shared, read-only, pre-built engine).
    `server.js` resolves all mutable paths relative to itself, so the copy is fully isolated.
-3. Launch the backend argv (claude, or `ollama launch claude …`), transcript → `LOG`.
+4. Launch the backend argv (claude, or `ollama launch claude …`), transcript → `LOG`.
    Exports `ARENA_WORKDIR=<copy>` (real claude ignores it; the test fake uses it).
-4. On exit **or** SIGTERM (a trap), archive to `runs/<tag>/`: `solution.cs`, `replays/`,
+5. On exit **or** SIGTERM (a trap), archive to `runs/<tag>/`: `solution.cs`, `replays/`,
    `.counters.json`, `transcript.jsonl`, `transcript.md` (via `render-transcript.js`),
-   `.session-id`, `.backend`, `prompt.md`, and `meta.{json,txt}` (via `write-meta.js`).
+   `.session-id`, `.backend`, `prompt.md`, and `meta.{json,txt}` (via `write-meta.js`, which is
+   also handed the copy's `opponents/resolved.json` so the roster is recorded before the copy goes).
    Cancel therefore yields a **partial** archive. Then remove the `.work/<tag>` copy.
 
 **Resume** (`RESUME_SID` set): restores `runs/<RESUME_SRC>` (default `<TAG>`) — its
@@ -25,7 +30,7 @@ Lifecycle:
 build-solution` instead of `make -s reset`. Never the shared `mcp/` tree, so a resume can't stomp
 concurrent runs. Shared-tree `promote`/`reset` are separate, deliberate management actions.
 
-Because step 4 archives with `rm -rf runs/<TAG>`, a resume **must** run under a fresh `TAG` with
+Because step 5 archives with `rm -rf runs/<TAG>`, a resume **must** run under a fresh `TAG` with
 `RESUME_SRC` naming the run it continues, or it destroys the archive it resumed from. The web path
 (`manage.resume`) always does this: it derives a free `<base>-r<N>` tag (or takes an explicit
 non-colliding `tag`), so the source archive is read-only and each resume is an independent run.
@@ -163,6 +168,59 @@ same ready-made-command path the boss side uses, so `match.sh` needs no hit logi
   a build was still writing is never published.
 - `rebuild: true` (`POST /api/matches`) skips the lookup but still stores.
 
+## Opponents
+
+`mcp/opponents/opponents.json` is the roster `test`/`submit` play against. A registry value is
+either an agent command string or a **reference** to a run's solution snapshot
+(`{kind:"snapshot", run, snapshot}` — schema in [protocol.md](protocol.md#opponents)). A reference
+is not a copy: the run archive stays the source of truth, so an opponent tracks that snapshot
+instead of freezing a duplicate.
+
+Three collaborators, one per surface:
+
+| Module | Responsibility |
+|---|---|
+| `web/lib/opponents.js` | read/validate/write the registry (atomic tmp+rename, legacy flat map normalised on first write); `candidates()`; **`prepare()`** |
+| `web/lib/prepare-opponents.js` | CLI seam: `node web/lib/prepare-opponents.js <mcp-dir>`, called by `run-one.sh` and `make -C harness run\|resume` |
+| `mcp/opponents/resolve.mjs` | what `mcp/server.js` reads at `test`/`submit` time — split out of `server.js` because that file connects its transport at import and is therefore untestable |
+
+**Resolution happens once per launch, never per round.** `prepare()` walks the registry and, for
+each reference:
+
+1. `history.solutionSnapshotPath(run, snapshot)` → the `.cs` (active-run aware).
+2. `buildCache.keyFor({src, csproj})` — the *same* call `match.js` makes, with the same
+   `mcp/solution/solution.csproj`, so opponent builds and Match/Arena builds share one key space:
+   an opponent promoted from a snapshot that was already played is a plain cache hit.
+3. `buildCache.checkout(key, <mcp>/opponents/bin/<name>)` — a hit compiles **nothing**. As in
+   `match.js`, the dll is copied *out* of the cache rather than pointed at: a run lives for hours
+   and `prune()` would otherwise evict the binary from under a live agent command.
+4. On a miss, `make -C <mcp> build-bot SRC=… OUT=… DOTNET=…`, then `buildCache.store(key, …)`.
+
+`mcp/runner/build-bot.sh` holds the single `dotnet build -c Release --nologo` invocation;
+`match.sh` sources it for each match side and the `build-bot` target runs it standalone. That is
+what keeps `build-cache.js`'s `BUILD_FLAGS`/`OUTPUT_SUBDIR`/`BUILT_MARKER` true for both callers —
+and why adding opponents needed **no** `CACHE_VERSION` bump: no new build input, and the recipe is
+the same code, not a copy of it.
+
+The result is `mcp/opponents/resolved.json` (name → agent command + the reference's
+`run`/`snapshot`/`fingerprint`), carrying a `sourceHash` of the `opponents.json` it was derived
+from. `resolve.mjs` **ignores** a manifest whose hash no longer matches — the roster is editable at
+any time from the web UI, and honouring a stale manifest would silently play the previous roster.
+An unresolvable reference then fails the `test`/`submit` call with an actionable message rather
+than being skipped.
+
+`resolve.mjs` is a deliberate second (tiny) implementation rather than a shared import: `server.js`
+resolves everything relative to its own directory precisely so a `.work/<tag>/` copy is
+self-contained, and reaching up into `web/lib` would break that isolation. It carries its own tests
+(`web/test/mcp-opponent-resolve.test.js`).
+
+`match.js`'s `boss` side resolves the roster's `submitOpponent`, not the entry literally named
+`boss`, so the Match tab and `submit` cannot disagree about who the boss is.
+
+`run-one.sh` passes the manifest to `write-meta.js --opponents`, and `summarize.js` records it as
+`meta.opponents` — a reference contributes its run tag, snapshot id and source fingerprint, not its
+(machine-local) resolved dll path.
+
 ## ELO arena
 
 Four modules, split by responsibility, over the existing match path:
@@ -222,8 +280,12 @@ emit. The in-flight match's `log:<id>` events are forwarded to the arena's own `
 - `$TMPDIR/arena-match-*/<id>/` — a match's scratch (bot sources + `replay.json`); session-scoped,
   never committed, removed on exit. Matches are the only web feature with no persisted state.
 - `mcp/.match-build-cache/<key>/` — reusable match builds (gitignored, `ARENA_BUILD_CACHE_DIR`).
-  Deliberately outlives the server process: a Re-run after a restart must not recompile. Safe to
-  delete by hand at any time (the next match rebuilds).
+  Deliberately outlives the server process: a Re-run after a restart must not recompile, and a run
+  launch resolves its promoted opponents out of the same entries. Safe to delete by hand at any
+  time (the next match/launch rebuilds).
+- `mcp/opponents/resolved.json` + `mcp/opponents/bin/<name>/` — one launch's resolved roster and
+  its opponents' dll copies (gitignored; rsync-excluded, so each `.work/<tag>` copy resolves its
+  own and takes them with it when the copy is removed).
 - `harness/arena/elo.json` — the ELO arena's ratings + match log (gitignored, `ARENA_ELO_FILE`).
   One JSON object: `{version, updatedAt, competitors:{<id>:{…}}, matches:[…]}`, `matches` capped at
   `elo-store.MAX_HISTORY` (newest last). Written by copy-to-`.tmp-…`-then-`rename`, so a reader
@@ -279,3 +341,9 @@ All web paths are overridable via env (see web/README.md) — the seam tests use
 - **Support files (fakes, helpers) live in `web/testkit/`, not `web/test/`** — `node --test`
   runs *every* `.js` under `test/` as a test file (`fake-claude.js` would hang on stdin).
 - Visual: `web/debug/snap.mjs` boots the server against seeded fixtures via code-playwright.
+  Per-feature interaction checks live in `harness/playwright/*.mjs` (`node harness/playwright/<x>.mjs`),
+  each booting the server on its own temp fixture tree and verifying at desktop **and** narrow
+  widths: `match-version-selection.mjs`, `resume-new-run.mjs`, `opponents-roster.mjs`.
+- **The build count is how "not recompiled" is proven.** `testkit/helpers.js`'s fake mcp Makefile
+  appends one line per `make build-bot` to `$OPP_BUILD_LOG`, so `opponents-prepare.test.js` asserts
+  an invocation **count** rather than inferring reuse from timing or log text.

@@ -17,6 +17,7 @@ const path = require('path')
 const pathsFn = require('./paths')
 const { HttpError } = require('./errors')
 const history = require('./history')
+const opponents = require('./opponents')
 const buildCache = require('./build-cache')
 
 const MAX_MATCHES = 20 // in-memory ring; evicting a match removes its temp dir
@@ -48,18 +49,23 @@ function stamp() {
 // Each side can separately select `latest` (the run's solution.cs) or a strict
 // test-NNN / submit-NNN source snapshot through aVersion/bVersion.
 
+// "boss" here means whatever the roster designates as THE boss — opponents.json's
+// submitOpponent, the entry `submit` always plays — not the entry literally named
+// "boss". Designating a promoted snapshot as boss in the Opponents tab therefore
+// changes what the Match tab's `boss` side plays, so the two surfaces cannot
+// disagree about who the boss is.
 function bossCommand() {
-  const p = path.join(pathsFn().MCP_DIR, 'opponents', 'opponents.json')
-  let raw
-  try {
-    raw = JSON.parse(fs.readFileSync(p, 'utf8'))
-  } catch {
-    throw new HttpError(422, `cannot read the opponent registry at ${p}`)
+  const cfg = opponents.readRaw() // throws 422 on an unreadable registry
+  const name = cfg.submitOpponent
+  if (!name) throw new HttpError(422, 'no submit opponent ("boss") is designated in opponents.json')
+  const cmd = opponents.commandFor(name)
+  if (!cmd) {
+    const entry = opponents.describeValue(cfg.registry[name])
+    if (entry && entry.kind === 'snapshot') {
+      throw new HttpError(422, `boss '${name}' references run '${entry.run}' snapshot '${entry.snapshot}', which has not been built yet — start a run (or \`make -C mcp build-bot\`) to resolve it`)
+    }
+    throw new HttpError(422, `boss '${name}' is not defined in opponents.json`)
   }
-  // Same shape server.js reads: { opponents: {name: cmd} } (legacy: a flat map).
-  const registry = (raw.opponents && typeof raw.opponents === 'object') ? raw.opponents : raw
-  const cmd = registry && registry.boss
-  if (!cmd) throw new HttpError(422, 'no "boss" opponent is defined in opponents.json')
   return cmd
 }
 
@@ -110,7 +116,10 @@ function sides() {
   if (fs.existsSync(baselinePath())) out.push({ value: 'baseline', kind: 'baseline', label: 'baseline (pristine)', versions: [] })
   try {
     bossCommand()
-    out.push({ value: 'boss', kind: 'boss', label: 'boss (built-in)', versions: [] })
+    // The designated boss is named in the dropdown so a promoted opponent in that
+    // role is visible; the side value/label stay "boss" (it is a role, not a name).
+    const named = opponents.readRaw().submitOpponent
+    out.push({ value: 'boss', kind: 'boss', label: named && named !== 'boss' ? `boss (${named})` : 'boss (built-in)', versions: [] })
   } catch { /* no registry / no boss — just omit it */ }
   for (const r of history.list()) {
     if (!fs.existsSync(history.solutionPath(r.tag))) continue

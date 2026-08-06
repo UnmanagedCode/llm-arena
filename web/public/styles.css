@@ -86,7 +86,10 @@ ul.list li.sel { border-color: var(--accent); background: var(--panel2); }
 #model-list li button, #ollama-model-list li button { flex: 0 0 auto; }
 details.card > summary { cursor: pointer; }
 .table-scroll { overflow-x: auto; }
-#history-table, #arena-standings { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 13px; }
+#history-table, #arena-standings, #opp-table { width: 100%; min-width: 640px; border-collapse: collapse; font-size: 13px; }
+/* Roster rows are edited in place (radio/checkbox/Remove), not click-to-open. */
+#opp-rows tr { cursor: default; }
+#opp-rows td:first-child, #opp-rows td:nth-child(2) { width: 1%; white-space: nowrap; }
 table { border-collapse: collapse; font-size: 13px; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 th { color: var(--muted); font-weight: 600; }

@@ -35,8 +35,9 @@ Start it with `make web` (default http://localhost:8930). Tabs:
   **Promote** (restore the archive into the shared `mcp/` working tree),
   **Delete** (with confirmation). Working-tree **Reset** lives on Build/Status.
 - **Match** — play two bots **head-to-head** in one real game. Each side independently picks
-  a bot (any run with a `solution.cs`, archived or still running; the pristine `baseline`; or the
-  built-in `boss`) and a Version. Version defaults to **Latest**; runs also offer their saved
+  a bot (any run with a `solution.cs`, archived or still running; the pristine `baseline`; or
+  `boss` — whichever opponent the Opponents tab designates, shown as `boss (<name>)` when it is not
+  the entry literally named `boss`) and a Version. Version defaults to **Latest**; runs also offer their saved
   `Submit #NNN` / `Test #NNN` source snapshots. A fixed snapshot uses those selected source bytes,
   while Latest continues to use the run's current `solution.cs`; a removed snapshot is rejected
   rather than silently falling back. Optional integer seed. Shows both scores with the winner
@@ -48,6 +49,29 @@ Start it with `make web` (default http://localhost:8930). Tabs:
   `reusing cached build for <bot>`), so it starts playing in seconds. A changed source, a changed
   csproj or a new .NET SDK compiles as usual; `POST /api/matches` with `rebuild: true` (or
   `ARENA_BUILD_CACHE=0`) forces a fresh compile.
+- **Opponents** — manage the roster in `mcp/opponents/opponents.json` that `test` and `submit`
+  play against.
+  - **Roster** — one row per registry entry plus the built-in `self`. **Boss** (radio) sets
+    `submitOpponent`: the single opponent `submit` always plays, and what the Match tab's `boss`
+    side resolves to. **Test** (checkbox) sets `testAvailable`: which opponents the `test` tool may
+    pick. **Remove** deletes an entry and prunes it from `testAvailable`; the current boss is
+    refused (designate another boss first). `self` is test-only — it has no fixed source, so it can
+    be neither the boss nor removed.
+  - **Promote a submit snapshot** — pick a run and one of its `Submit #NNN` snapshots, name it, and
+    it joins the registry. The entry is a **reference** (`{"kind":"snapshot","run":"<tag>",
+    "snapshot":"submit-003"}`), not a copy: the run archive stays the source of truth, so the
+    opponent tracks that snapshot rather than freezing a duplicate of it. A reference whose run or
+    snapshot has since been deleted is badged **unavailable** rather than hidden.
+  - Roster edits apply to the **next** run: a run resolves its opponents once at launch (into its
+    own isolated copy), so a running run is unaffected. That resolution compiles a promoted
+    opponent through the **same build cache the Match tab uses**, so an opponent whose source has
+    already been played is a cache hit and nothing is compiled; the opponent is never recompiled
+    per `test`/`submit` call.
+  - A launch **fails loudly** if a promoted opponent's run/snapshot is gone or its build fails —
+    the run does not start against a silently smaller roster.
+  - A finished run's `meta.json` records the roster it played against under `opponents`
+    (`submit`, `test`, and a `registry` giving each entry's `run` tag, `snapshot` id and source
+    `fingerprint`); `meta.txt` carries the same as one line, boss starred.
 - **ELO Arena** — a persistent, resumable ranking of bot solutions, computed by playing them
   against each other automatically. **Start** begins scheduling real head-to-head games one at a
   time and folding each result into an ELO table; **Stop** ends it immediately (the in-flight match

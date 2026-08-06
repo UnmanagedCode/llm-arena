@@ -12,3 +12,5 @@ replays/
 runs/
 solution/solution.cs
 .match-build-cache/
+opponents/resolved.json
+opponents/bin/

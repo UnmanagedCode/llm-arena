@@ -37,7 +37,7 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   never replaced with Latest solution.cs.
 - **Match** — play two bots **head-to-head** in one real game. Each side is picked independently:
   any run with a `solution.cs` (archived, or still running — resolved from its work copy), the
-  pristine `baseline`, or the built-in `boss` from `mcp/opponents/opponents.json`. Optional
+  pristine `baseline`, or `boss` — whichever opponent the Opponents tab designates. Optional
   integer seed. Both bots are compiled into a scratch dir and played via
   `make -C mcp match`; the result shows both scores (winner highlighted), `failCause`, referee
   summaries, and the streamed build/game output, with **Watch replay ▶**, **Re-run** (same sides
@@ -45,6 +45,12 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   played) and **Discard**. Matches are **not persisted** — reproducible from seed + sides, so
   they live only in the running server (last 20); they use no `test`/`submit` budget and never
   touch the shared `mcp/` tree.
+- **Opponents** — manage `mcp/opponents/opponents.json`: designate the **boss** (`submitOpponent`,
+  what `submit` and the Match tab's `boss` side play) and the **test** opponents (`testAvailable`),
+  and **promote** a run's `submit-NNN` snapshot into the roster. A promoted opponent is a
+  *reference* to that run snapshot, not a copy, and is compiled once per launch through the same
+  build cache the Match tab uses — never per `test`/`submit` call. Edits apply to the next run; a
+  finished run's `meta.json` records the roster (and run tags) it played against.
 - **ELO Arena** — a persistent, resumable ELO ranking of bot solutions, computed by playing them
   against each other automatically. **Start** schedules real head-to-head games one at a time
   (least-played first, then closest rating, no immediate rematch, no seed) and folds each result
@@ -84,7 +90,9 @@ source of truth for isolation, archiving, and meta.
 | `lib/replay.js` | Replay-server lifecycle via `make -C mcp replay` (one at a time, launches serialized); `routes/replay-proxy.js` reverse-proxies it through the app (loopback only, for LAN/code-hub). |
 | `lib/free-port.js` | Allocate an ephemeral free loopback port (shared by `replay.js` and the test fixtures). |
 | `lib/match.js` | Head-to-head matches: resolve the two sides, run `make -C mcp match` in a temp dir, keep the result in memory (ephemeral). |
-| `lib/build-cache.js` | Reuse a compiled side when its source/csproj/toolchain are unchanged, so a Re-run skips `dotnet build`. |
+| `lib/build-cache.js` | Reuse a compiled bot when its source/csproj/toolchain are unchanged, so a Re-run — or a run launch resolving a promoted opponent — skips `dotnet build`. |
+| `lib/opponents.js` | The opponent roster (`mcp/opponents/opponents.json`): read/write, promote a run snapshot by reference, and resolve references to agent commands at launch. |
+| `lib/prepare-opponents.js` | CLI seam `harness/run-one.sh` calls to do that resolution for one launch. |
 | `lib/elo.js` | Pure ELO decisions: rating updates, K/provisional, pairing selection, standings order. |
 | `lib/elo-store.js` | The arena's persistent ratings + match log (`harness/arena/elo.json`), written atomically. |
 | `lib/elo-pool.js` | Which solutions are competitors (the pool rule), admission, slot-identity fingerprints, standings view. |

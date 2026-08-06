@@ -69,6 +69,34 @@ function readCounters(countersPath) {
   try { return JSON.parse(fs.readFileSync(countersPath, 'utf8')) } catch { return null }
 }
 
+// The opponent roster this run was launched with, from the launch-time manifest
+// web/lib/prepare-opponents.js wrote (mcp/opponents/resolved.json). Absent for
+// runs archived before opponents were recorded, and for any launch path that
+// skipped the prepare step → null, which every reader treats as "unknown".
+//
+// A promoted opponent is stored as a REFERENCE (run tag + snapshot id), so that
+// is what is recorded: the resolved `cmd` of such an entry is an absolute path
+// into a since-deleted work copy and would be meaningless here. The fingerprint
+// pins which source bytes it actually was, even if the tag is later reused.
+function readOpponents(opponentsPath) {
+  if (!opponentsPath) return null
+  let m
+  try { m = JSON.parse(fs.readFileSync(opponentsPath, 'utf8')) } catch { return null }
+  if (!m || !Array.isArray(m.opponents)) return null
+  return {
+    submit: typeof m.submitOpponent === 'string' ? m.submitOpponent : null,
+    test: Array.isArray(m.testAvailable) ? m.testAvailable : [],
+    registry: m.opponents.map((o) => ({
+      name: o.name ?? null,
+      kind: o.kind ?? null,
+      cmd: o.kind === 'command' ? (o.cmd ?? null) : null,
+      run: o.run ?? null,
+      snapshot: o.snapshot ?? null,
+      fingerprint: o.fingerprint ?? null,
+    })),
+  }
+}
+
 // Subtract `s` seconds from an ISO-8601 UTC timestamp, returning ISO (no millis).
 function subtractSeconds(iso, s) {
   const ms = Date.parse(iso)
@@ -77,7 +105,7 @@ function subtractSeconds(iso, s) {
 }
 
 // Assemble the full run-metadata object. Launcher-supplied fields (tag/model/
-// backend/started/finished/maxBudget/resumedFrom) win over transcript-derived
+// backend/started/finished/maxBudget/resumedFrom/opponentsPath) win over transcript-derived
 // ones; `started` is derived from finished − duration when not supplied and
 // duration is known. `resumedFrom` is the archive tag a resume continued from.
 function buildMeta(opts = {}) {
@@ -101,6 +129,7 @@ function buildMeta(opts = {}) {
     tests: t.tests,
     submits: t.submits,
     counters: readCounters(opts.countersPath),
+    opponents: readOpponents(opts.opponentsPath),
     session_id: t.session_id,
     max_budget: numberOrNull(opts.maxBudget),
     resumed_from: opts.resumedFrom || null,
@@ -113,6 +142,16 @@ function numberOrNull(v) {
   if (v == null || v === '') return null
   const n = Number(v)
   return Number.isFinite(n) ? n : null
+}
+
+// One line per roster: the boss is starred, a promoted opponent shows the run
+// snapshot it references rather than its (machine-local) resolved command.
+function renderOpponents(o) {
+  const parts = o.registry.map((e) => {
+    const what = e.kind === 'snapshot' ? `run:${e.run}@${e.snapshot}` : e.cmd || e.kind || '?'
+    return `${e.name}${e.name === o.submit ? '*' : ''}=${what}`
+  })
+  return parts.length ? parts.join(' | ') : '(none)'
 }
 
 // Render the human-readable meta.txt body from a meta object.
@@ -130,6 +169,7 @@ function renderText(meta) {
   if (meta.tests.count) out.push(`tests (${meta.tests.count}), last: ${meta.tests.last}`)
   if (meta.submits.count) out.push(`submits (${meta.submits.count}): ${meta.submits.scores.join('  ||  ')}`)
   if (meta.counters) out.push(`counters: ${JSON.stringify(meta.counters)}`)
+  if (meta.opponents) out.push(`opponents: ${renderOpponents(meta.opponents)}`)
   if (meta.max_budget != null) out.push(`max_budget: ${meta.max_budget}`)
   if (meta.resumed_from) out.push(`resumed from: ${meta.resumed_from}`)
   if (meta.session_id) out.push(`session: ${meta.session_id}`)
