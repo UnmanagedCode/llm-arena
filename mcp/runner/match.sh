@@ -50,24 +50,17 @@ command -v "$DOTNET" >/dev/null 2>&1 || die "the .NET SDK ($DOTNET) is not on PA
 
 mkdir -p "$OUT"
 
+# The one dotnet invocation, shared with `make -C mcp build-bot` (which is how a
+# promoted opponent is compiled) so both populate web/lib/build-cache.js with
+# identically-built binaries.
+# shellcheck source=build-bot.sh
+. "$(dirname "${BASH_SOURCE[0]}")/build-bot.sh"
+
 # Build one side into $OUT/<side>/ and echo its agent command. Each side gets
 # its own directory, so both can produce the csproj's fixed solution.dll name.
 build_side() {
   local side="$1" src="$2" name="$3"
-  local dir="$OUT/$side"
-  echo "match: building $name from $(basename "$src") ..." >&2
-  mkdir -p "$dir"
-  cp "$src" "$dir/solution.cs"
-  cp "$CSPROJ" "$dir/solution.csproj"
-  # Sequential builds on purpose: two concurrent restores contend on the shared
-  # NuGet package lock.
-  # These flags are part of web/lib/build-cache.js's cache key (BUILD_FLAGS) —
-  # change them there too, or a cached dll outlives the recipe that produced it.
-  "$DOTNET" build -c Release --nologo "$dir/solution.csproj" >&2
-  # "this build finished": the caller may harvest bin/ for its build cache while
-  # killing the match, and must not copy a dll a build was still writing.
-  : >"$dir/.built"
-  echo "dotnet $dir/bin/Release/net8.0/solution.dll"
+  build_bot "$OUT/$side" "$src" "$name"
 }
 
 resolve_side() {

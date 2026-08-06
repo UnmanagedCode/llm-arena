@@ -68,7 +68,8 @@ active and archived (reused tag) is listed once, as the active row. `tag` must m
 | `GET /api/matches/:id/stream` | — | **SSE**; events below |
 | `DELETE /api/matches/:id` | — | `{id,deleted:true}` |
 
-A **side** (`a`/`b`) is a flat string: `"boss"` (command from `mcp/opponents/opponents.json`),
+A **side** (`a`/`b`) is a flat string: `"boss"` (the roster's `submitOpponent` — see
+[Opponents](#opponents) — resolved to its agent command),
 `"baseline"` (`mcp/baseline/solution.cs`), or `"run:<tag>"` (that run's `solution.cs` — work copy
 while it runs, archive after). `aVersion` and `bVersion` are independent: omitted/empty/`"latest"`
 uses that current source exactly as before; a run may instead select its advertised strict
@@ -98,6 +99,69 @@ they are reproducible from `seed` + the two sides.
 - `log` `"<text>"` — build + game output (the log captured so far is replayed on connect)
 - `status` `"done"|"failed"`
 - `end` `<match>` — the final record; the stream then closes
+
+### Opponents
+| Method + path | Body | Result |
+|---|---|---|
+| `GET /api/opponents` | — | `{registry:[<entry>], testAvailable:[name], submitOpponent, self:"self"}` |
+| `GET /api/opponents/candidates` | — | `[{tag,status,model,snapshots:[{id,kind,attempt,label}]}]` — runs with at least one `submit-NNN` source snapshot, newest snapshot first |
+| `POST /api/opponents` | `{name,run,snapshot}` | `201` the roster + `prepare`; promotes a run's submit snapshot as a reference |
+| `PUT /api/opponents/roles` | `{submitOpponent?,testAvailable?}` | the roster + `prepare` |
+| `DELETE /api/opponents/:name` | — | the roster + `prepare` |
+
+Every **mutating** route re-resolves the shared `MCP_DIR` afterwards (so the Match tab's `boss`
+side is coherent at once) and reports the outcome as `prepare: {ok, error}` on the response.
+A failed resolution is **not** an error status: the roster edit already succeeded and stands.
+
+`<entry>` = `{name, kind:"command"|"snapshot"|"invalid", cmd, run, snapshot, fingerprint, available}`.
+`available` is derived per request (`false` for a reference whose run/snapshot is gone), never persisted.
+
+Registry file (`mcp/opponents/opponents.json`) — a value is **either** an agent command string
+**or** a reference `{"kind":"snapshot","run":"<tag>","snapshot":"submit-NNN"}`:
+
+```jsonc
+{ "opponents": { "boss": "python3 config/Boss.py",
+                 "alpha-s3": { "kind": "snapshot", "run": "alpha", "snapshot": "submit-003" } },
+  "testAvailable":  ["boss", "self", "alpha-s3"],   // names the `test` tool may pick
+  "submitOpponent": "boss" }                        // "the boss": what `submit` always plays
+```
+
+A legacy flat map (`{"boss":"…"}`, no `opponents` wrapper) still reads; the first write through the
+API normalises it to the shape above. `self` is a built-in pseudo-opponent: it may appear in
+`testAvailable`, but is never a registry entry, never `submitOpponent`, and cannot be promoted or
+removed.
+
+Errors: `400` invalid name (`[A-Za-z0-9._-]+`, and not `self`), invalid tag, invalid snapshot id, a
+non-`submit` snapshot, an unknown name in either role field, or a non-array `testAvailable`;
+`404` the snapshot is not on disk / no such entry; `409` duplicate name, or removing the current
+`submitOpponent`; `422` unreadable registry. A rejected edit writes nothing.
+
+**Reference resolution** (`mcp/opponents/resolved.json`, gitignored) — written once per launch by
+`node web/lib/prepare-opponents.js <mcp-dir>`, which `harness/run-one.sh` and
+`make -C harness run|resume` invoke. Non-zero exit aborts the launch.
+
+```jsonc
+{ "sourceHash": "<sha256 of opponents.json bytes>",
+  "submitOpponent": "boss", "testAvailable": ["boss","self","alpha-s3"],
+  "opponents": [ { "name":"boss", "kind":"command", "cmd":"python3 config/Boss.py" },
+                 { "name":"alpha-s3", "kind":"snapshot", "run":"alpha", "snapshot":"submit-003",
+                   "fingerprint":"<sha256/16 of the .cs>", "cmd":"dotnet /abs/…/solution.dll" } ] }
+```
+
+`mcp/opponents/resolve.mjs` (used by `mcp/server.js`) **ignores** a manifest whose `sourceHash`
+does not match the `opponents.json` beside it; a reference with no current manifest entry then
+fails the `test`/`submit` call with an actionable message rather than being skipped.
+
+`meta.json` of a finished run carries the roster it launched with (`null` for runs archived before
+this existed, and for any launch path that skipped the prepare step):
+
+```jsonc
+"opponents": { "submit": "boss", "test": ["boss","self","alpha-s3"],
+               "registry": [ {"name","kind","cmd","run","snapshot","fingerprint"} ] }
+```
+
+`cmd` is recorded only for `kind:"command"` entries — a reference's resolved dll path points into a
+deleted work copy, so `run`/`snapshot`/`fingerprint` is its durable identity.
 
 ### ELO arena
 | Method + path | Body | Result |

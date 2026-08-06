@@ -52,6 +52,8 @@ help:
 	@echo "  make match OUT=<dir> A=<a.cs>|ACMD=<cmd> B=<b.cs>|BCMD=<cmd> [SEED=n]"
 	@echo "                  - play two arbitrary bots head-to-head; writes"
 	@echo "                    OUT/result.json + OUT/replay.json"
+	@echo "  make build-bot OUT=<dir> SRC=<bot.cs> [NAME=label]"
+	@echo "                  - compile one bot into OUT; prints its agent command"
 	@echo "  make reset      - restore the clean baseline solution.cs; clear run scratch"
 	@echo "  make save NAME=x    - snapshot the current run (solution + replays + streams)"
 	@echo "                        auto-bundles transcript from .run-log if present"
@@ -174,6 +176,18 @@ match:
 	 CSPROJ="$(abspath solution/solution.csproj)" \
 	 RUNNER_CP="$(abspath $(BIN_DIR)):$(abspath $(CHALLENGE))/target/classes:$(abspath $(CHALLENGE))/target/test-classes:$$(cat $(DEPS_CP) 2>/dev/null)" \
 	 bash $(CURDIR)/runner/match.sh
+
+# Compile a single bot into its own directory and print the agent command that
+# runs it. Same script (and therefore the same dotnet flags and output layout)
+# match.sh builds its sides with, so web/lib/build-cache.js entries are shared
+# between a Match side and a promoted opponent. Used by web/lib/opponents.js to
+# materialise an opponent that references a run's solution snapshot.
+.PHONY: build-bot
+build-bot:
+	@test -n "$(OUT)" -a -n "$(SRC)" || { echo "usage: make build-bot OUT=<dir> SRC=<bot.cs> [NAME=label]"; exit 2; }
+	@OUT="$(abspath $(OUT))" SRC="$(abspath $(SRC))" NAME="$(NAME)" DOTNET="$(DOTNET)" \
+	 CSPROJ="$(abspath solution/solution.csproj)" \
+	 bash $(CURDIR)/runner/build-bot.sh
 
 # --- run state: reset / save / restore -------------------------------------
 # A "run" is the bot plus its artifacts: solution.cs, the captured replays and

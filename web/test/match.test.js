@@ -262,6 +262,39 @@ test('sides resolve to the right make vars: boss is a command, bots are sources'
   assert.equal(second.vars.ANAME, 'baseline')
 })
 
+// PINS: "boss" is the ROLE (opponents.json's submitOpponent), not the entry
+// literally named "boss" — so the Match tab and `submit` can never disagree
+// about who the boss is.
+test('the boss side follows submitOpponent, not the entry named "boss"', async () => {
+  const root = tmp()
+  const logPath = path.join(root, 'make.log')
+  const runsDir = matchEnv(root, { FAKE_MAKE_LOG: logPath })
+  seedRun(runsDir, 'alpha', {}, { solution: 'class Alpha{}' })
+  const mcp = process.env.MCP_DIR
+  fs.writeFileSync(path.join(mcp, 'opponents', 'opponents.json'), JSON.stringify({
+    opponents: { boss: 'python3 config/Boss.py', rival: 'python3 config/Rival.py' },
+    testAvailable: ['boss', 'rival', 'self'],
+    submitOpponent: 'rival',
+  }))
+  const match = require('../lib/match')
+
+  assert.match(match.sides().find((s) => s.value === 'boss').label, /boss \(rival\)/)
+  const m = match.start({ a: 'run:alpha', b: 'boss' })
+  await settled(match, m.id)
+  const { vars } = JSON.parse(fs.readFileSync(logPath, 'utf8').trim().split('\n').pop())
+  assert.equal(vars.BCMD, 'python3 config/Rival.py')
+
+  // A designated boss that is a reference the shared tree has not resolved (a
+  // hand edit, or a build that failed) must be a loud 422, not a silent fallback
+  // to whatever is named "boss". The message names the action that actually
+  // fixes it — re-resolving THIS tree; starting a run only resolves its own copy.
+  seedRun(runsDir, 'beta', {}, { replays: { 'submit-001.cs': 'class B{}' } })
+  require('../lib/opponents').promote({ name: 'beta-s1', run: 'beta', snapshot: 'submit-001' })
+  require('../lib/opponents').setRoles({ submitOpponent: 'beta-s1' })
+  assert.throws(() => match.start({ a: 'run:alpha', b: 'boss' }), /not resolved in .*prepare-opponents/s)
+  assert.equal(match.sides().find((s) => s.value === 'boss'), undefined, 'and it drops out of the side list')
+})
+
 test('start() validates sides and seed', () => {
   const root = tmp()
   matchEnv(root)

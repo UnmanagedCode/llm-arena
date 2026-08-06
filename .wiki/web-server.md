@@ -325,6 +325,76 @@ boss, so the hit path needed **no** build-system change.
   in with `ARENA_BUILD_CACHE=1` + `DOTNET=testkit/fake-dotnet.js` + a per-test cache dir, and
   `build-cache.resetToolchain()` clears the per-process version memo.
 
+## Opponents: a reference, resolved once per launch — not a copy, not per round
+
+The Opponents tab writes `mcp/opponents/opponents.json`, where a registry value may now be a
+**reference** (`{kind:"snapshot", run, snapshot}`) as well as a command string. Four decisions that
+are easy to "simplify" wrongly:
+
+- **Reference, not copy — deliberately.** Promotion could have written the snapshot's bytes into
+  `mcp/opponents/<name>.cs`. It doesn't: the run archive is the source of truth, so the entry
+  re-resolves at every launch and a snapshot that changes (or vanishes) is *visible* rather than
+  silently stale. The cost is that a reference can go dangling; `read()` badges it `available:false`
+  and `prepare()` **aborts the launch** rather than running a smaller roster. Don't "fix" the
+  dangling case by dropping the entry — that is the failure mode this design chose against.
+- **Resolution is a launch step, not a call-time one.** `prepare()` runs once, after `run-one.sh`'s
+  rsync, and writes `opponents/resolved.json`. `mcp/server.js` only *reads* commands. There is no
+  compile path inside `server.js` and no per-`test`/`submit` work at all. The one test that actually
+  pins this counts `make build-bot` invocations (`OPP_BUILD_LOG` in the fixture Makefile) — assert
+  on the count, never on timing or log text.
+- **It shares `match.js`'s cache key space on purpose.** `prepare()` calls the same
+  `buildCache.keyFor({src, csproj})` with the same `mcp/solution/solution.csproj`, and
+  `mcp/runner/build-bot.sh` is *the same script* `match.sh` builds its sides with (extracted from
+  its old `build_side`). So a snapshot already played in a Match or by the arena is a hit, and
+  adding opponents needed **no `CACHE_VERSION` bump** — no new build input, no duplicated flags. If
+  you ever fork that script, bump it.
+- **The dll is copied OUT of the cache, same as a match side, for a stronger reason.** A match
+  execs its agent command seconds later; a *run* holds it for hours, so an entry referenced in place
+  would be evicted under a live agent. `checkout()` into `<mcp>/opponents/bin/<name>/`, which the
+  `.work/<tag>` copy owns and takes with it.
+
+**`sourceHash` is why a stale manifest can't lie.** `opponents.json` is editable at any moment from
+the UI, and `resolved.json` sits right beside it. `mcp/opponents/resolve.mjs` therefore ignores a
+manifest whose `sourceHash` ≠ sha256 of the `opponents.json` it just read; a reference with no
+current entry then fails loudly. Without the hash, editing the roster mid-session would leave the
+shared tree quietly playing the previous one.
+
+**What `sourceHash` does NOT cover, and why that's accepted.** It hashes `opponents.json`'s bytes
+only — not the referenced `replays/submit-NNN.cs`. So editing a snapshot's source in place leaves
+the manifest "current" while its `cmd` still points at the dll built from the old bytes. This only
+affects readers of an *existing* manifest (`match.js`'s boss side); a real `prepare()` is unaffected,
+because the build-cache key hashes the source and a changed snapshot is a miss that rebuilds
+(pinned by "changed snapshot bytes rebuild rather than serving the stale binary"). It is accepted
+because snapshot archives are effectively append-only: `runWithBudget` writes `<kind>-NNN.cs` once
+and every later path only *copies* it byte-for-byte — the same append-only property the ELO arena's
+slot identity rests on. If that ever stops being true, hash the referenced sources into
+`sourceHash` too rather than adding a second staleness check.
+
+**Every mutating opponents route re-resolves the shared tree** (`opponents.refresh()` in
+`routes/opponents.js`), because `bossCommand()` reads the *shared* `MCP_DIR` manifest while a web
+run only ever prepares its own `.work/<tag>` copy. Without it, promote → designate boss → Match tab
+422s, and "start a run" does not clear it. Resolving at edit time rather than lazily in
+`match.start()` keeps a compile out of the match-launch path and surfaces a broken build
+immediately; there is no race with a live run, whose manifest was fixed at its own launch. The
+refresh is **non-fatal**: a host with no usable dotnet must still be able to curate the roster (the
+launch path fails loudly on its own), so the edit stands and the outcome rides back on the
+response's `prepare: {ok, error}`, which the UI reports. The residual 422 in `bossCommand()` is
+therefore the hand-edited / failed-build case only, and its message says to re-resolve *this* tree.
+
+`resolve.mjs` is a **second, tiny implementation** of the same read, not a shared import, and that
+is the point: `server.js` resolves everything relative to its own directory so a `.work/<tag>` copy
+is self-contained — importing `web/lib/opponents.js` would break exactly that. It has its own tests
+(`web/test/mcp-opponent-resolve.test.js`); keep them in step with the web-side ones.
+
+Two smaller consequences worth not re-deriving:
+
+- **"boss" is a role, not a key.** `match.js`'s `bossCommand()` follows `submitOpponent`, so
+  designating a promoted opponent as boss changes the Match tab too. The side `value`/`label` stay
+  `boss` (the dropdown shows `boss (<name>)`), so nothing downstream keys on the name.
+- **Edits do not reach a running run.** Its `resolved.json` was fixed at launch inside its own copy
+  — the same isolation property resume relies on. That is a feature; say so in the UI rather than
+  plumbing live reloads.
+
 ## Matches are ephemeral by decision
 
 A match is reproducible from its seed plus the two chosen sides, so nothing is persisted —

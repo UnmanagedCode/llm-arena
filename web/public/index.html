@@ -14,6 +14,7 @@
       <button data-tab="live">Live</button>
       <button data-tab="history">History</button>
       <button data-tab="match">Match</button>
+      <button data-tab="opponents">Opponents</button>
       <button data-tab="arena">ELO&nbsp;Arena</button>
       <button data-tab="build">Build&nbsp;/&nbsp;Status</button>
     </nav>
@@ -225,6 +226,48 @@
           <iframe id="match-frame" hidden></iframe>
           <pre id="match-log" class="code output"></pre>
         </div>
+      </div>
+    </section>
+
+    <!-- OPPONENTS -->
+    <section id="tab-opponents" class="tab">
+      <h2>Opponents</h2>
+      <div class="card">
+        <div class="row between">
+          <h3>Roster</h3>
+          <span id="opp-msg" class="msg"></span>
+        </div>
+        <p class="msg">The <strong>boss</strong> is the single opponent <code>submit</code> always
+          plays (and the Match tab's <code>boss</code> side). <strong>Test</strong> marks which
+          opponents <code>test</code> may pick. Changes apply to the <em>next</em> run — a running
+          run resolved its roster at launch.</p>
+        <div class="table-scroll">
+          <table id="opp-table">
+            <thead>
+              <tr><th>Boss</th><th>Test</th><th>Name</th><th>Source</th><th></th></tr>
+            </thead>
+            <tbody id="opp-rows"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="card">
+        <h3>Promote a submit snapshot</h3>
+        <p class="msg">Adds a <em>reference</em> to the run's snapshot, not a copy: the run stays
+          the source of truth, and the opponent is compiled once per launch through the shared
+          match build cache.</p>
+        <form id="opp-promote" class="row">
+          <label>Run
+            <select id="opp-run" required></select>
+          </label>
+          <label>Snapshot
+            <select id="opp-snapshot" required></select>
+          </label>
+          <label>Name
+            <input id="opp-name" required placeholder="opus-a-submit-003" />
+          </label>
+          <button type="submit" class="primary">Promote</button>
+        </form>
       </div>
     </section>
 

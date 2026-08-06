@@ -81,9 +81,15 @@ still uses `jsonl_to_md.py`); both render the same shapes.
 ```
 { tag, model, backend, started, finished, result, num_turns, cost_usd, duration_s,
   tools: {<tool>: <count>}, tests: {count, scores[], last}, submits: {count, scores[], last},
-  counters: {test, submit, bash} | null, session_id,
+  counters: {test, submit, bash} | null, opponents: <roster> | null, session_id,
   max_budget: <usd> | null, resumed_from: <tag> | null }
 ```
+
+`opponents` is the roster the run was launched with —
+`{submit, test[], registry:[{name,kind,cmd,run,snapshot,fingerprint}]}` — from the launch-time
+`opponents/resolved.json` (`--opponents`). A promoted opponent records its source `run` tag +
+`snapshot` id + `fingerprint`, never its resolved dll path. `null` on any launch path that skipped
+the prepare step, and on every legacy run.
 
 `max_budget` is the `MAX_BUDGET` cap the run launched with (`null` = uncapped or unknown);
 `resumed_from` is the archive tag a resume continued from (`null` for a fresh run). Both are

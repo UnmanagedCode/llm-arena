@@ -99,8 +99,12 @@ archive() {
   cp "$PROMPT" "$dest/prompt.md" 2>/dev/null
   # Record the cap this run ran under (empty = uncapped → null) and, for a resume,
   # which archived run it continued from.
+  # Record the opponent roster this run was launched with (name, kind, and for a
+  # promoted snapshot its run tag + snapshot id + source fingerprint) so a
+  # finished run says what it played against. Read before the workdir is removed.
   local meta_flags=(--max-budget "$MAX_BUDGET")
   [ -n "$RESUME_SID" ] && meta_flags+=(--resumed-from "$RESUME_SRC")
+  [ -f "$w/opponents/resolved.json" ] && meta_flags+=(--opponents "$w/opponents/resolved.json")
   node write-meta.js "$LOG" "$dest" --tag "$TAG" --model "$MODEL" --backend "$BACKEND" \
     --started "$STARTED" --finished "$finished" --counters "$dest/.counters.json" \
     "${meta_flags[@]}"
@@ -112,8 +116,15 @@ trap 'kill -TERM "${child:-0}" 2>/dev/null; exit 143' TERM INT
 echo "[$TAG] preparing isolated copy (backend=$BACKEND model=$MODEL)"
 rm -rf "$w"
 mkdir -p "$WORK_ROOT" "$RUNS_DIR" "$(dirname "$LOG")"
+# opponents/{resolved.json,bin/} are launch-time build products: excluded so this
+# copy is resolved fresh below rather than inheriting the source tree's binaries.
+# .match-build-cache/ is the SHARED cache (build-cache.js resolves it from the
+# real mcp dir, never from this copy), so copying it in would be pure waste —
+# never read here, and thrown away with the workdir.
 rsync -a --exclude 'replays/' --exclude 'runs/' --exclude '.counters.json' \
-      --exclude 'test.std*.txt' --exclude '.git/' --exclude '.work/' "$MCP_SRC/" "$w/"
+      --exclude 'test.std*.txt' --exclude '.git/' --exclude '.work/' \
+      --exclude '.match-build-cache/' \
+      --exclude 'opponents/resolved.json' --exclude 'opponents/bin/' "$MCP_SRC/" "$w/"
 
 if [ -n "$RESUME_SID" ]; then
   # Restore RESUME_SRC's archive INTO the isolated copy so a resume never stomps
@@ -128,6 +139,21 @@ if [ -n "$RESUME_SID" ]; then
   ( cd "$w" && make -s build-solution >/dev/null 2>&1 ) || echo "[$TAG] warn: pre-build failed; agent must compile first"
 else
   ( cd "$w" && make -s reset >/dev/null 2>&1 )
+fi
+
+# Resolve the opponent roster for this run: any entry that references a run's
+# solution snapshot is compiled (through the shared match build cache — usually a
+# hit, so nothing is compiled at all) and written to opponents/resolved.json,
+# which server.js reads. Done ONCE here, never per test/submit call. A dangling
+# reference or a failed opponent build aborts before the model starts, rather
+# than quietly running against a smaller roster.
+if ! node ../web/lib/prepare-opponents.js "$w"; then
+  # Nothing ran, so there is nothing to archive: drop the EXIT trap so a failed
+  # preflight doesn't leave an empty runs/<tag>/ behind (which would also block
+  # reusing the tag).
+  trap - EXIT
+  rm -rf "$w"
+  exit 1
 fi
 
 abs="$(cd "$w" && pwd)/server.js"

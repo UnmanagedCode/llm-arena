@@ -99,6 +99,15 @@ check:
 	@if [ "$(BACKEND)" = claude ]; then test -n "$(CLAUDE)" || { echo "claude CLI not found (set CLAUDE=/path/to/claude)"; exit 1; }; fi
 	@test -f ../mcp/server.js || { echo "../mcp/server.js missing — build mcp first"; exit 1; }
 
+# Resolve the opponent roster into ../mcp/opponents/resolved.json before a run
+# that uses the SHARED mcp tree. run-one.sh (parallel / the web server) does the
+# same for its own isolated copy, so every launch path prepares exactly once —
+# never per test/submit call. Not folded into `check`: print-cmd must stay
+# side-effect-free and offline, and parallel's copies prepare themselves.
+.PHONY: opponents
+opponents:
+	@node ../web/lib/prepare-opponents.js ../mcp
+
 # Print the exact launch argv (works for either backend without spending or even
 # having the binary installed — so an ollama flow can be verified offline).
 .PHONY: print-cmd
@@ -109,7 +118,7 @@ print-cmd: check
 # call, and tool result) is teed to a timestamped log under logs/, alongside a
 # copy of the exact prompt used, so each run is fully reproducible & auditable.
 .PHONY: run
-run: check $(PROMPT)
+run: check opponents $(PROMPT)
 	@mkdir -p $(LOG_DIR)
 	@[ "$(BACKEND)" != ollama ] || command -v ollama >/dev/null || { echo "ollama not found (needed for BACKEND=ollama)"; exit 1; }
 	@ts=$$(date +%Y%m%d-%H%M%S); \
@@ -124,7 +133,7 @@ run: check $(PROMPT)
 	echo "Done. Transcript: $$log"
 
 .PHONY: resume
-resume: check $(RESUME_PROMPT)
+resume: check opponents $(RESUME_PROMPT)
 	@[ "$(BACKEND)" != ollama ] || command -v ollama >/dev/null || { echo "ollama not found (needed for BACKEND=ollama)"; exit 1; }
 	@sid="$(RESUME)$(ID)"; \
 	if [ -n "$(RUN)" ]; then \

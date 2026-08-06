@@ -130,23 +130,39 @@ All opponent configuration lives in [`opponents/opponents.json`](opponents/oppon
 ```json
 {
   "opponents": {
-    "boss": "python3 config/Boss.py"
+    "boss": "python3 config/Boss.py",
+    "alpha-s3": { "kind": "snapshot", "run": "alpha", "snapshot": "submit-003" }
   },
-  "testAvailable": ["boss", "self"],
+  "testAvailable": ["boss", "self", "alpha-s3"],
   "submitOpponent": "boss"
 }
 ```
 
-- `opponents` — the registry mapping a name to its agent command (run with the working
-  directory set to the challenge dir, so relative paths like `config/Boss.py` resolve). Add a
-  bot by dropping a script under the challenge's `config/` and adding a `name -> command` entry.
+- `opponents` — the registry mapping a name to **either**:
+  - an **agent command** (run with the working directory set to the challenge dir, so relative
+    paths like `config/Boss.py` resolve). Add a bot by dropping a script under the challenge's
+    `config/` and adding a `name -> command` entry; or
+  - a **reference** to a run's solution snapshot, `{"kind":"snapshot","run":"<tag>",
+    "snapshot":"submit-NNN"}` — a link to `harness/runs/<tag>/replays/<snapshot>.cs`, not a copy of
+    it. Promote one from the web UI's **Opponents** tab.
 - `testAvailable` — the names `test` will accept. `test` rejects anything outside this
   list. `"self"` is a built-in pseudo-opponent (the solution playing a copy of itself) and
   needs no registry entry.
-- `submitOpponent` — the single opponent `submit` always plays.
+- `submitOpponent` — the single opponent `submit` always plays ("the boss"). The web Match tab's
+  `boss` side resolves to this same entry.
 
-Changes take effect on the next `test`/`submit` call (no restart needed); a restart only
+A legacy flat map (`{"boss": "..."}` with no `opponents` wrapper) is still accepted.
+
+Command entries take effect on the next `test`/`submit` call (no restart needed); a restart only
 refreshes the enum/defaults advertised in the tool schemas.
+
+**References are resolved once per launch, never per call.** `node web/lib/prepare-opponents.js
+<mcp-dir>` compiles each referenced snapshot through the shared match build cache (usually a hit,
+so nothing is compiled) and writes `opponents/resolved.json`, which `server.js` reads for those
+entries. Every launch path does this for you — `harness/run-one.sh` for its isolated copy,
+`make -C harness run|resume` for the shared tree. A reference with no current manifest entry (the
+manifest is ignored when its `sourceHash` no longer matches `opponents.json`) fails the call with
+an actionable message rather than being silently skipped.
 
 ### `bash` sandbox
 
