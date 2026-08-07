@@ -85,11 +85,36 @@ fixtures, the `harness/playwright/*.mjs` UI scripts) is created through the sing
 resolved path in an in-memory registry; a `process.on('exit')` hook is the *only* deletion path, and
 it only ever iterates that registry — there is no `readdir(os.tmpdir())`/glob anywhere in it, so a
 directory is never a deletion candidate merely because its name matches a known prefix (that would
-let a concurrently-running sibling test process's live fixtures get deleted out from under it). Each
-removal re-validates realpath + direct-child-of-tmpdir + exact mkdtemp shape + not-a-symlink
-immediately before `rmSync`, and skips (doesn't throw) only on ENOENT (already gone).
-`assertManaged(dir, label)` is the companion write-guard: `runEnv`/`fakeMcp`/`fakePrompt`/`seedRun`
-in `web/testkit/helpers.js` call it before writing, so passing a non-tmp() root (e.g. `REPO`,
-`process.cwd()`) throws instead of silently writing into the live repo. Do not add a second
-mkdtemp-and-forget call site, and never add a "sweep stale/orphaned dirs from previous runs"
-feature to this module even as an opt-in — pre-existing orphans are handled out-of-band.
+let a concurrently-running sibling test process's live fixtures get deleted out from under it).
+Never add a "sweep stale/orphaned dirs from previous runs" feature to this module even as an
+opt-in — pre-existing orphans are handled out-of-band.
+
+Every removal (`removeOne`, called from both `tmp()`'s creation-time refusal path and the exit-hook
+`cleanupAll`) re-validates from scratch, four independent layers, in this order: (1) `lstatSync` on
+the path itself is not a symlink — checked on the value **before** any `realpathSync` call, since
+`realpathSync` resolves through the final symlink component itself, so checking a post-realpath
+value can never fire (a real bug found by hand-authored mutation testing: two now-fixed instances of
+this dead-code pattern existed here); (2) `path.dirname(resolved) === realTmpRoot` **exactly** (not
+`startsWith`, which would wrongly accept a path nested one level deeper); (3) the basename matches
+the exact mkdtemp shape for the prefix it was created with; (4) a live `realpathSync` re-check that
+the path still resolves to itself. All four are pinned directly in `web/test/safe-tmp.test.js` via
+`_forTesting.removeOne`/`_forTesting.cleanupAll` with doctored (but real, throwaway) registry
+entries — asserting the specific refusal message each check produces, not just "it throws" — because
+a suite that only exercises the public `tmp()`/`assertManaged()` surface cannot observe any of these
+four regressing (confirmed: 7 hand-authored mutants across this file all survived the suite before
+these tests existed).
+
+`assertManaged(dir, label)` is the companion write-guard: it validates only the single path it is
+given — nested option objects or other path-bearing arguments a caller passes elsewhere are NOT
+walked automatically. `web/testkit/helpers.js`'s `runEnv`/`fakeMcp`/`fakePrompt`/`seedRun` call it on
+`root` before writing, and `runEnv` additionally calls it on each of `extra`'s known write-target
+keys (`RUNS_DIR`, `LOGS_DIR`, `WORK_ROOT`, `CHALLENGE_DIR`, `MCP_DIR`, `PROMPT`,
+`ARENA_BUILD_CACHE_DIR`, `FAKE_DUMP_PATH`, `OPP_BUILD_LOG`) since `extra` is spread last and would
+otherwise silently override a safe computed value. `clearEnv()` doesn't leave `RUNS_DIR`/`LOGS_DIR`/
+`WORK_ROOT`/`ARENA_ELO_FILE` unset either: `web/lib/paths.js` defaults exactly those four to paths
+under the REAL `harness/` when unset, so `clearEnv()` instead points them at a lazily-created,
+`tmp()`-managed dir shared across all `clearEnv()` calls in the process — a future test that calls
+`clearEnv()` and then some lib write path without calling `runEnv()` first still can't land in the
+live tree. `HARNESS_DIR` itself stays a read-only pointer at the real harness on purpose (so
+`run-one.sh`/`write-meta.js`/`render-transcript.js` are exercised for real) — that one path is
+deliberately exempt from all of the above, everything else a test writes through is not.

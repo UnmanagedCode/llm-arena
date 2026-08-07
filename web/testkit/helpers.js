@@ -18,6 +18,15 @@ function tmp(prefix = 'arena-web-') {
   return safeTmp(prefix)
 }
 
+// Keys of `runEnv`'s `extra` that name a path production code writes under —
+// validated the same way `root` is, so `runEnv(root, { RUNS_DIR: '/anywhere' })`
+// can't silently override a safe computed value with an unmanaged one.
+const EXTRA_PATH_KEYS = ['MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'PROMPT', 'ARENA_BUILD_CACHE_DIR', 'FAKE_DUMP_PATH', 'OPP_BUILD_LOG']
+
+// Lazily-created single dir every clearEnv() call points RUNS_DIR/LOGS_DIR/
+// WORK_ROOT/ARENA_ELO_FILE at, instead of leaving them unset (see clearEnv below).
+let clearEnvGraveyard = null
+
 // A minimal mcp tree run-one.sh can rsync + `make reset` + `make replay`.
 function fakeMcp(root) {
   assertManaged(root, 'fakeMcp')
@@ -69,6 +78,9 @@ function fakePrompt(root) {
 // Set the lib env for a run against fake mcp + fake claude, archiving to RUNS_DIR.
 function runEnv(root, extra = {}) {
   assertManaged(root, 'runEnv')
+  for (const k of EXTRA_PATH_KEYS) {
+    if (extra[k] !== undefined) assertManaged(extra[k], `runEnv extra.${k}`)
+  }
   const runsDir = path.join(root, 'runs')
   const logsDir = path.join(root, 'logs')
   const workRoot = path.join(root, 'work')
@@ -95,6 +107,15 @@ function clearEnv() {
     'DOTNET', 'FAKE_DOTNET_VERSION', 'ARENA_BUILD_CACHE', 'ARENA_BUILD_CACHE_DIR', 'ARENA_ELO_FILE', 'OPP_BUILD_LOG']) {
     delete process.env[k]
   }
+  // web/lib/paths.js falls back to HARNESS_DIR-relative defaults for exactly these
+  // four when unset, i.e. the REAL harness/ tree. Point them at a throwaway tmp()
+  // dir instead of leaving them unset, so a future test calling clearEnv() and then
+  // some lib write path (without calling runEnv() first) can never land there.
+  if (!clearEnvGraveyard) clearEnvGraveyard = tmp('cleared-env-')
+  process.env.RUNS_DIR = path.join(clearEnvGraveyard, 'runs')
+  process.env.LOGS_DIR = path.join(clearEnvGraveyard, 'logs')
+  process.env.WORK_ROOT = path.join(clearEnvGraveyard, 'work')
+  process.env.ARENA_ELO_FILE = path.join(clearEnvGraveyard, 'elo.json')
 }
 
 // Seed an archived run dir (meta.json + optional extras) under runsDir.
