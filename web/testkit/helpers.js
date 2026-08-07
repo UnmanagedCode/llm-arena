@@ -21,7 +21,7 @@ function tmp(prefix = 'arena-web-') {
 // Keys of `runEnv`'s `extra` that name a path production code writes under —
 // validated the same way `root` is, so `runEnv(root, { RUNS_DIR: '/anywhere' })`
 // can't silently override a safe computed value with an unmanaged one.
-const EXTRA_PATH_KEYS = ['MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'PROMPT', 'ARENA_BUILD_CACHE_DIR', 'FAKE_DUMP_PATH', 'OPP_BUILD_LOG']
+const EXTRA_PATH_KEYS = ['MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'PROMPT', 'ARENA_BUILD_CACHE_DIR', 'FAKE_DUMP_PATH', 'OPP_BUILD_LOG', 'ARENA_ELO_FILE', 'FAKE_MAKE_LOG', 'STUB_OUT']
 
 // Lazily-created single dir every clearEnv() call points RUNS_DIR/LOGS_DIR/
 // WORK_ROOT/ARENA_ELO_FILE at, instead of leaving them unset (see clearEnv below).
@@ -111,7 +111,12 @@ function clearEnv() {
   // four when unset, i.e. the REAL harness/ tree. Point them at a throwaway tmp()
   // dir instead of leaving them unset, so a future test calling clearEnv() and then
   // some lib write path (without calling runEnv() first) can never land there.
-  if (!clearEnvGraveyard) clearEnvGraveyard = tmp('cleared-env-')
+  // The cached dir can have been removed by an unrelated explicit cleanup (e.g. a
+  // test calling cleanupAll()) since it was created — re-create it in that case
+  // rather than reusing a now-deleted path, which would make the very next
+  // assertManaged() call on it throw a "not inside a tmp() dir" refusal that
+  // actually has nothing to do with containment.
+  if (!clearEnvGraveyard || !fs.existsSync(clearEnvGraveyard)) clearEnvGraveyard = tmp('cleared-env-')
   process.env.RUNS_DIR = path.join(clearEnvGraveyard, 'runs')
   process.env.LOGS_DIR = path.join(clearEnvGraveyard, 'logs')
   process.env.WORK_ROOT = path.join(clearEnvGraveyard, 'work')

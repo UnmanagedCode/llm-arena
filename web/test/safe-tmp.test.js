@@ -149,6 +149,126 @@ test('tmp() refuses and removes the dir it just created if it is somehow a symli
   assert.equal(fs.existsSync(seenPath), false, 'the refused dir must not be left behind')
 })
 
+test('tmp()\'s symlink check runs on the PRE-realpath path, not the post-realpath one (they can be identical on an unsymlinked /tmp)', () => {
+  // The test above only proves *a* symlink check exists — its stub fires for any
+  // lstatSync call, and on this sandbox's unsymlinked /tmp the pre- and
+  // post-realpath paths are the same string, so it can't tell which one is
+  // actually checked. Discriminate for real: a symlinked TMPDIR subprocess where
+  // the mkdtemp path (via the symlink) and the realpath'd path (via its target)
+  // are provably different strings, recording exactly which one fs.lstatSync saw.
+  const target = fs.mkdtempSync(path.join(realTmpRoot, 'tmpdir-target-'))
+  const link = path.join(realTmpRoot, `tmpdir-link-${process.pid}-${Math.floor(Math.random() * 1e9)}`)
+  fs.symlinkSync(target, link)
+  try {
+    const script = `
+      const { tmp } = require(${JSON.stringify(safeTmpPath)})
+      const fs = require('fs')
+      const originalMkdtemp = fs.mkdtempSync
+      let mkdtempResult
+      fs.mkdtempSync = (...args) => { mkdtempResult = originalMkdtemp(...args); return mkdtempResult }
+      const originalLstat = fs.lstatSync
+      let seenPath
+      fs.lstatSync = (p) => { if (seenPath === undefined) seenPath = p; return originalLstat(p) }
+      const resolved = tmp('linked-')
+      fs.mkdtempSync = originalMkdtemp
+      fs.lstatSync = originalLstat
+      process.stdout.write(JSON.stringify({ mkdtempResult, seenPath, resolved }))
+    `
+    const result = spawnSync(process.execPath, ['-e', script], { env: { ...process.env, TMPDIR: link }, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    const { mkdtempResult, seenPath, resolved } = JSON.parse(result.stdout)
+    assert.notEqual(mkdtempResult, resolved, 'sanity check: the symlink must actually make the pre- and post-realpath paths differ')
+    assert.equal(seenPath, mkdtempResult, 'the symlink check must run on the pre-realpath mkdtemp path, not the resolved one')
+  } finally {
+    fs.unlinkSync(link)
+    fs.rmSync(target, { recursive: true, force: true })
+  }
+})
+
+test('cleanupAll never deletes a bad entry (no "log then delete anyway") and still cleans up a later good one (no "abort on first failure")', () => {
+  // A doctored bad entry inserted BEFORE a real good one: Map iteration is
+  // insertion-order, so if cleanupAll's per-entry try/catch were replaced by a
+  // bare call, the throw from the bad entry would abort the loop and the good
+  // entry (inserted after) would never be reached — and if the catch quietly
+  // deleted anyway instead of just logging, the bad entry would vanish despite
+  // failing every validation layer. Neither is acceptable; both are checked here.
+  const badRoot = fs.mkdtempSync(path.join(realTmpRoot, 'zzz-cleanupall-bad-')) // never registered
+  const nestedBad = path.join(badRoot, 'nested')
+  fs.mkdirSync(nestedBad)
+  _forTesting.registry.set(nestedBad, /^arena-web-[A-Za-z0-9]{6}$/) // doctored: always fails the direct-child check
+  const good = tmp() // registered AFTER the bad entry
+  try {
+    cleanupAll()
+    assert.equal(fs.existsSync(nestedBad), true, 'a bad entry must survive cleanupAll no matter what its validation failure is')
+    assert.equal(fs.existsSync(good), false, 'a later, valid entry must still be removed despite an earlier entry failing')
+  } finally {
+    _forTesting.registry.delete(nestedBad) // undo our doctoring
+    fs.rmSync(badRoot, { recursive: true, force: true }) // our own scratch fixture, never registered
+  }
+})
+
+test('removeOne\'s 4th check (live realpath identity) catches what the first 3 cannot: an ancestor swapped for a symlink after registration', () => {
+  // Isolated in a subprocess with its own private TMPDIR, so nothing outside a
+  // throwaway /tmp/l4priv-* subtree is touched. Sequence inside the child: create
+  // a real dir A, register a tmp() entry under it, then rename A -> A_real and
+  // recreate A as a symlink to A_real. The registered entry's own basename/
+  // location/symlink-ness are all still fine (checks 1-3 pass) — only a live
+  // realpath re-check notices the ancestor was swapped out from under it.
+  const privRoot = fs.mkdtempSync(path.join(realTmpRoot, 'l4priv-'))
+  try {
+    const A = path.join(privRoot, 'A')
+    fs.mkdirSync(A)
+    const script = `
+      const { tmp, _forTesting } = require(${JSON.stringify(safeTmpPath)})
+      const fs = require('fs')
+      const resolved = tmp('probe-')
+      const A = process.env.TMPDIR
+      const Areal = A + '-real'
+      fs.renameSync(A, Areal)
+      fs.symlinkSync(Areal, A)
+      const shape = /^probe-[A-Za-z0-9]{6}$/
+      try {
+        _forTesting.removeOne(resolved, shape)
+        process.stdout.write('NO_THROW')
+      } catch (e) {
+        process.stdout.write('THREW:' + e.message)
+      }
+    `
+    const result = spawnSync(process.execPath, ['-e', script], { env: { ...process.env, TMPDIR: A }, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    assert.match(result.stdout, /^THREW:/, `expected removeOne to refuse, got: ${result.stdout}`)
+    assert.match(result.stdout, /now resolves to/)
+  } finally {
+    fs.rmSync(privRoot, { recursive: true, force: true })
+  }
+})
+
+test('tmp() validates the prefix location before ever calling mkdtempSync — nothing is created for a hostile prefix', () => {
+  const original = fs.mkdtempSync
+  let called = false
+  fs.mkdtempSync = (...args) => {
+    called = true
+    return original(...args)
+  }
+  try {
+    assert.throws(() => tmp('../evil-'), /outside the tmpdir/)
+  } finally {
+    fs.mkdtempSync = original
+  }
+  assert.equal(called, false, 'mkdtempSync must never be called for a prefix that would escape the tmpdir')
+})
+
+test('clearEnv re-creates its graveyard if an intervening cleanupAll() removed the cached one', () => {
+  clearEnv()
+  const first = process.env.RUNS_DIR
+  cleanupAll() // simulates an unrelated full cleanup happening between two clearEnv() calls
+  assert.equal(fs.existsSync(path.dirname(first)), false, 'sanity check: cleanupAll must have actually removed the old graveyard')
+  clearEnv()
+  const second = process.env.RUNS_DIR
+  assert.notEqual(path.dirname(second), path.dirname(first), 'a fresh graveyard must be created, not the stale (deleted) one reused')
+  assert.doesNotThrow(() => assertManaged(second, 'probe'), 'the new graveyard must be a real, currently-managed dir')
+})
+
 test('realTmpRoot resolves a symlinked TMPDIR — a raw (unresolved) os.tmpdir() would wrongly refuse a legitimate dir', () => {
   // Run in an isolated child process: realTmpRoot is computed once at module load,
   // so proving this requires a fresh process with TMPDIR pointed through a symlink

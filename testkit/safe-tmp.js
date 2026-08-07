@@ -43,9 +43,20 @@ function assertShapeAndLocation(resolved, shape) {
 // validation failure removes the dir it just created (by the exact path
 // mkdtempSync handed back — never a derived or scanned path) before rethrowing,
 // so a refused prefix never leaves an orphaned, unregistered dir behind.
+//
+// The prefix is validated BEFORE mkdtempSync ever runs (not just after): a prefix
+// containing a path separator or '..' (e.g. '../../home/user/x-') could otherwise
+// make mkdtempSync create a real dir outside os.tmpdir(), and the post-creation
+// refusal cleanup would then rmSync a path this module never validated as
+// contained — the exact case the module header's "structurally incapable of
+// deleting anything outside os.tmpdir()" claim must hold for.
 function tmp(prefix) {
   if (typeof prefix !== 'string' || !prefix) throw new Error(`safe-tmp: prefix must be a non-empty string, got ${JSON.stringify(prefix)}`)
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  const template = path.join(os.tmpdir(), prefix)
+  if (path.dirname(template) !== os.tmpdir()) {
+    throw new Error(`safe-tmp: prefix "${prefix}" would place the created dir outside the tmpdir (got "${template}") — refusing before creating anything`)
+  }
+  const dir = fs.mkdtempSync(template)
   try {
     // Checked on the PRE-realpath value: realpathSync (below) already resolves
     // through any symlink, so checking the resolved value could never fire —
