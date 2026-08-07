@@ -76,3 +76,76 @@ drops `--max-budget-usd` entirely — an uncapped run. Only an *unset* var defau
 launched with is recorded as `meta.max_budget` (`null` = uncapped/unknown); `web/lib/runs.js` only
 sets `MAX_BUDGET` when the caller passed a non-empty value, so omitting it means "harness default",
 not "uncapped".
+
+## Temp-dir fixtures: `testkit/safe-tmp.js` is the only thing allowed to delete them
+
+Every test fixture root (`tmp()` in `web/testkit/helpers.js`, the harness `wm-`/`sum-`/`runs-`
+fixtures, the `harness/playwright/*.mjs` UI scripts) is created through the single shared
+`testkit/safe-tmp.js` module (repo root), not raw `fs.mkdtempSync`. Its `tmp(prefix)` registers the
+resolved path in an in-memory registry; a `process.on('exit')` hook is the *only* deletion path, and
+it only ever iterates that registry — there is no `readdir(os.tmpdir())`/glob anywhere in it, so a
+directory is never a deletion candidate merely because its name matches a known prefix (that would
+let a concurrently-running sibling test process's live fixtures get deleted out from under it).
+Never add a "sweep stale/orphaned dirs from previous runs" feature to this module even as an
+opt-in — pre-existing orphans are handled out-of-band.
+
+There are two SEPARATE deletion call graphs, not one — an earlier draft of this page conflated them:
+
+- **`removeOne(resolved, shape)`** is called only from the exit-hook `cleanupAll()`, on already-
+  *registered* entries. It re-validates from scratch, four independent layers, in this order:
+  (1) `lstatSync` on the path itself is not a symlink — checked on the value **before** any
+  `realpathSync` call, since `realpathSync` resolves through the final symlink component itself, so
+  checking a post-realpath value can never fire (a real bug found by hand-authored mutation testing:
+  two now-fixed instances of this dead-code pattern existed here, one in `tmp()` and one in
+  `removeOne` itself); (2) `path.dirname(resolved) === realTmpRoot` **exactly** (not `startsWith`,
+  which would wrongly accept a path nested one level deeper); (3) the basename matches the exact
+  mkdtemp shape for the prefix it was created with; (4) a live `realpathSync` re-check that the path
+  still resolves to itself (this is the one layer the other three can't substitute for: it's what
+  catches an *ancestor* directory getting swapped for a symlink after registration, while the
+  registered entry's own basename/location/symlink-ness all still check out).
+- **`tmp()`'s own creation-time refusal path does NOT call `removeOne`.** On any post-creation
+  validation failure it does a direct `fs.rmSync(dir, …)` on the exact path `mkdtempSync` just
+  handed back in *this call, this process* — never a derived, scanned, or previously-registered
+  path. Before ever calling `mkdtempSync`, `tmp()` also rejects most hostile prefixes lexically
+  (`path.dirname(path.join(os.tmpdir(), prefix)) !== os.tmpdir()` catches `'..'` and an embedded
+  path separator) — this is a best-effort early gate, not a proof: it does not catch a prefix with
+  a *trailing* separator (`'foo/'`, where `path.dirname('/tmp/foo/') === '/tmp'` passes the gate,
+  then `mkdtempSync` creates the grandchild `/tmp/foo/XXXXXX`), nor a `TMPDIR` repointed in-process
+  after this module loaded (`realTmpRoot` is fixed at load time, but `tmp()` itself always calls the
+  live `os.tmpdir()`). In both of those cases the post-creation checks still correctly refuse and the
+  refusal path still only ever removes the one empty dir `mkdtempSync` just handed back — never
+  anything pre-existing, registered, or outside that single call's own return value — so the
+  outcome stays safe, but "validated before creation" is not literally true of the prefix gate
+  itself, only of the narrower thing that matters (what gets deleted).
+
+All of the above — both call graphs, plus `cleanupAll`'s own two properties (a bad entry never gets
+silently deleted-anyway after being logged, and one bad entry never aborts cleanup of the rest, since
+each `removeOne` call is individually try/caught) — are pinned directly in `web/test/safe-tmp.test.js`
+via the `_forTesting` internals (`removeOne`, `cleanupAll`, `assertShapeAndLocation`, `registry`) with
+doctored (but real, throwaway) registry entries and, where a bug is only observable across two
+processes (the `realTmpRoot`/TMPDIR-resolution mutant, the pre- vs post-realpath symlink-check
+position, and layer 4's ancestor-swap), an isolated child process — never by disabling a guard in
+this file itself. A suite that only exercises the public `tmp()`/`assertManaged()` surface cannot
+observe most of these regressing: two review rounds of hand-authored mutation testing found 7, then
+6 more, surviving fully-green suites before the corresponding test existed for each.
+
+`assertManaged(dir, label)` is the companion write-guard: it validates only the single path it is
+given — nested option objects or other path-bearing arguments a caller passes elsewhere are NOT
+walked automatically. `web/testkit/helpers.js`'s `runEnv`/`fakeMcp`/`fakePrompt`/`seedRun` call it on
+`root` before writing, and `runEnv` additionally calls it on each of `extra`'s known write-target
+keys (`RUNS_DIR`, `LOGS_DIR`, `WORK_ROOT`, `CHALLENGE_DIR`, `MCP_DIR`, `PROMPT`,
+`ARENA_BUILD_CACHE_DIR`, `FAKE_DUMP_PATH`, `OPP_BUILD_LOG`, `ARENA_ELO_FILE`, `FAKE_MAKE_LOG`,
+`STUB_OUT` — `EXTRA_PATH_KEYS` in `web/testkit/helpers.js`, deliberately forward-looking, extend it
+when a new write-target env var is introduced) since `extra` is spread last and would otherwise
+silently override a safe computed value. `clearEnv()` doesn't leave `RUNS_DIR`/`LOGS_DIR`/
+`WORK_ROOT`/`ARENA_ELO_FILE` unset either: `web/lib/paths.js` defaults exactly those four to paths
+under the REAL `harness/` when unset, so `clearEnv()` instead points them at a lazily-created,
+`tmp()`-managed "graveyard" dir shared across all `clearEnv()` calls in the process — a future test
+that calls `clearEnv()` and then some lib write path without calling `runEnv()` first still can't
+land in the live tree. That cached graveyard path is re-created (not blindly reused) if it's no
+longer on disk — an intervening explicit `cleanupAll()` call elsewhere in the same process can have
+already removed it, and reusing a deleted path would make the next `assertManaged()` check on it
+throw a "not inside a tmp() dir" refusal that's actually about ordering, not containment.
+`HARNESS_DIR` itself stays a read-only pointer at the real harness on purpose (so
+`run-one.sh`/`write-meta.js`/`render-transcript.js` are exercised for real) — that one path is
+deliberately exempt from all of the above, everything else a test writes through is not.

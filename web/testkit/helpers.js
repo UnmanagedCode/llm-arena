@@ -1,9 +1,11 @@
 // Shared test fixtures. Every test builds its own temp dirs (no shared globals)
 // so tests pass in any order. HARNESS_DIR always points at the REAL harness so
-// the actual run-one.sh / write-meta.js / render-transcript.js are exercised.
+// the actual run-one.sh / write-meta.js / render-transcript.js are exercised —
+// that's a READ-only pointer, not a write target, so it's exempt from the
+// assertManaged() write-guard below.
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
+const { tmp: safeTmp, assertManaged } = require('../../testkit/safe-tmp')
 const { freePort } = require('../lib/free-port') // same allocator replay.js uses
 
 const REPO = path.resolve(__dirname, '..', '..')
@@ -13,11 +15,21 @@ const FAKE_MAKE = path.join(__dirname, 'fake-make.js')
 const FAKE_DOTNET = path.join(__dirname, 'fake-dotnet.js')
 
 function tmp(prefix = 'arena-web-') {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
+  return safeTmp(prefix)
 }
+
+// Keys of `runEnv`'s `extra` that name a path production code writes under —
+// validated the same way `root` is, so `runEnv(root, { RUNS_DIR: '/anywhere' })`
+// can't silently override a safe computed value with an unmanaged one.
+const EXTRA_PATH_KEYS = ['MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'PROMPT', 'ARENA_BUILD_CACHE_DIR', 'FAKE_DUMP_PATH', 'OPP_BUILD_LOG', 'ARENA_ELO_FILE', 'FAKE_MAKE_LOG', 'STUB_OUT']
+
+// Lazily-created single dir every clearEnv() call points RUNS_DIR/LOGS_DIR/
+// WORK_ROOT/ARENA_ELO_FILE at, instead of leaving them unset (see clearEnv below).
+let clearEnvGraveyard = null
 
 // A minimal mcp tree run-one.sh can rsync + `make reset` + `make replay`.
 function fakeMcp(root) {
+  assertManaged(root, 'fakeMcp')
   const mcp = path.join(root, 'mcp')
   fs.mkdirSync(path.join(mcp, 'solution'), { recursive: true })
   fs.mkdirSync(path.join(mcp, 'baseline'), { recursive: true })
@@ -57,6 +69,7 @@ function fakeMcp(root) {
 
 // A checked-in-style prompt file so run-one.sh needn't `make prompt` the repo.
 function fakePrompt(root) {
+  assertManaged(root, 'fakePrompt')
   const p = path.join(root, 'prompt.md')
   fs.writeFileSync(p, 'fake prompt\n')
   return p
@@ -64,6 +77,10 @@ function fakePrompt(root) {
 
 // Set the lib env for a run against fake mcp + fake claude, archiving to RUNS_DIR.
 function runEnv(root, extra = {}) {
+  assertManaged(root, 'runEnv')
+  for (const k of EXTRA_PATH_KEYS) {
+    if (extra[k] !== undefined) assertManaged(extra[k], `runEnv extra.${k}`)
+  }
   const runsDir = path.join(root, 'runs')
   const logsDir = path.join(root, 'logs')
   const workRoot = path.join(root, 'work')
@@ -90,10 +107,25 @@ function clearEnv() {
     'DOTNET', 'FAKE_DOTNET_VERSION', 'ARENA_BUILD_CACHE', 'ARENA_BUILD_CACHE_DIR', 'ARENA_ELO_FILE', 'OPP_BUILD_LOG']) {
     delete process.env[k]
   }
+  // web/lib/paths.js falls back to HARNESS_DIR-relative defaults for exactly these
+  // four when unset, i.e. the REAL harness/ tree. Point them at a throwaway tmp()
+  // dir instead of leaving them unset, so a future test calling clearEnv() and then
+  // some lib write path (without calling runEnv() first) can never land there.
+  // The cached dir can have been removed by an unrelated explicit cleanup (e.g. a
+  // test calling cleanupAll()) since it was created — re-create it in that case
+  // rather than reusing a now-deleted path, which would make the very next
+  // assertManaged() call on it throw a "not inside a tmp() dir" refusal that
+  // actually has nothing to do with containment.
+  if (!clearEnvGraveyard || !fs.existsSync(clearEnvGraveyard)) clearEnvGraveyard = tmp('cleared-env-')
+  process.env.RUNS_DIR = path.join(clearEnvGraveyard, 'runs')
+  process.env.LOGS_DIR = path.join(clearEnvGraveyard, 'logs')
+  process.env.WORK_ROOT = path.join(clearEnvGraveyard, 'work')
+  process.env.ARENA_ELO_FILE = path.join(clearEnvGraveyard, 'elo.json')
 }
 
 // Seed an archived run dir (meta.json + optional extras) under runsDir.
 function seedRun(runsDir, tag, meta = {}, extras = {}) {
+  assertManaged(runsDir, 'seedRun')
   const d = path.join(runsDir, tag)
   fs.mkdirSync(d, { recursive: true })
   const full = { tag, model: 'opus', backend: 'claude', result: 'success', num_turns: 5, cost_usd: 0.5, finished: '2026-07-16T10:00:00Z', tools: {}, tests: { count: 1, scores: ['Solution: 3, boss: 1'], last: 'Solution: 3, boss: 1' }, submits: { count: 0, scores: [], last: null }, counters: null, session_id: 'sess-seed', ...meta }

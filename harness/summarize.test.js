@@ -1,12 +1,12 @@
 const { test } = require('node:test')
 const assert = require('node:assert')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { parseTranscript, buildMeta, renderText } = require('./summarize')
+const { tmp } = require('../testkit/safe-tmp')
 
 function tmpTranscript(lines) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sum-'))
+  const dir = tmp('sum-')
   const p = path.join(dir, 'transcript.jsonl')
   fs.writeFileSync(p, lines.join('\n') + '\n')
   return p

@@ -8,11 +8,12 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { bootServer, withPage } from '../../../code-playwright/browser.mjs'
+import { tmp } from '../../testkit/safe-tmp.js'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const repo = path.resolve(here, '../..')
 const web = path.join(repo, 'web')
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'arena-opponents-ui-'))
+const root = tmp('arena-opponents-ui-')
 const screenshot = process.env.OPPONENTS_SCREENSHOT || path.join(os.tmpdir(), 'llm-arena-opponents-roster.png')
 
 function write(file, text) {
@@ -136,5 +137,4 @@ try {
   console.log(`Opponents UI verified at desktop and narrow widths; screenshot: ${screenshot}`)
 } finally {
   await server.close()
-  fs.rmSync(root, { recursive: true, force: true })
 }

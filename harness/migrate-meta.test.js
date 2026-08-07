@@ -1,9 +1,9 @@
 const { test } = require('node:test')
 const assert = require('node:assert')
 const fs = require('fs')
-const os = require('os')
 const path = require('path')
 const { execFileSync } = require('child_process')
+const { tmp } = require('../testkit/safe-tmp')
 
 const MIGRATE = path.join(__dirname, 'migrate-meta.js')
 const TRANSCRIPT = [
@@ -20,7 +20,7 @@ function makeRun(runsDir, tag, metaTxt) {
 }
 
 function newRunsDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'runs-'))
+  return tmp('runs-')
 }
 
 test('synthesizes meta.json from legacy meta.txt + transcript (both saved formats)', () => {
