@@ -1,7 +1,15 @@
 {
   "opponents": {
-    "boss": "python3 config/Boss.py"
+    "boss (noop)": "python3 config/Boss.py",
+    "boss": {
+      "kind": "snapshot",
+      "run": "openai_gpt-5.6-sol",
+      "snapshot": "submit-005"
+    }
   },
-  "testAvailable": ["boss", "self"],
+  "testAvailable": [
+    "boss",
+    "self"
+  ],
   "submitOpponent": "boss"
 }
