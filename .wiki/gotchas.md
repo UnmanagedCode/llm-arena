@@ -105,14 +105,18 @@ There are two SEPARATE deletion call graphs, not one — an earlier draft of thi
   registered entry's own basename/location/symlink-ness all still check out).
 - **`tmp()`'s own creation-time refusal path does NOT call `removeOne`.** On any post-creation
   validation failure it does a direct `fs.rmSync(dir, …)` on the exact path `mkdtempSync` just
-  handed back — safe by construction because `tmp()` validates the *prefix* lexically (rejects any
-  prefix containing `..` or a path separator, via `path.dirname(path.join(os.tmpdir(), prefix)) !==
-  os.tmpdir()`) **before** ever calling `mkdtempSync`, not after — so by the time that `rmSync` can
-  run, `dir` is already guaranteed to be a direct child of `os.tmpdir()` regardless of what the
-  post-creation checks find. (An earlier version validated only after creating, which meant a hostile
-  prefix like `'../../home/user/x-'` could make `mkdtempSync` create a real dir outside the tmpdir
-  and then have the refusal path `rmSync` it — safe in practice only because every prefix used in
-  this repo is a hardcoded literal, but not something the module could actually claim to prevent.)
+  handed back in *this call, this process* — never a derived, scanned, or previously-registered
+  path. Before ever calling `mkdtempSync`, `tmp()` also rejects most hostile prefixes lexically
+  (`path.dirname(path.join(os.tmpdir(), prefix)) !== os.tmpdir()` catches `'..'` and an embedded
+  path separator) — this is a best-effort early gate, not a proof: it does not catch a prefix with
+  a *trailing* separator (`'foo/'`, where `path.dirname('/tmp/foo/') === '/tmp'` passes the gate,
+  then `mkdtempSync` creates the grandchild `/tmp/foo/XXXXXX`), nor a `TMPDIR` repointed in-process
+  after this module loaded (`realTmpRoot` is fixed at load time, but `tmp()` itself always calls the
+  live `os.tmpdir()`). In both of those cases the post-creation checks still correctly refuse and the
+  refusal path still only ever removes the one empty dir `mkdtempSync` just handed back — never
+  anything pre-existing, registered, or outside that single call's own return value — so the
+  outcome stays safe, but "validated before creation" is not literally true of the prefix gate
+  itself, only of the narrower thing that matters (what gets deleted).
 
 All of the above — both call graphs, plus `cleanupAll`'s own two properties (a bad entry never gets
 silently deleted-anyway after being logged, and one bad entry never aborts cleanup of the rest, since

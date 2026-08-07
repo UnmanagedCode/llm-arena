@@ -8,10 +8,10 @@
 // `removeOne()` is a re-validation GATE on a path already in the registry, run
 // immediately before that specific rmSync; it never selects what to delete. This
 // keeps concurrent test runs (disjoint in-memory registries, even sharing a prefix)
-// structurally incapable of touching each other's fixtures, and keeps this module
-// structurally incapable of deleting anything outside os.tmpdir(). Never add a
-// "reap orphans from a previous run" sweep here, even opt-in — pre-existing orphans
-// are handled out of band.
+// structurally incapable of touching each other's fixtures, and this module deletes
+// only paths mkdtempSync returned to it in this process. Never add a "reap orphans
+// from a previous run" sweep here, even opt-in — pre-existing orphans are handled
+// out of band.
 const fs = require('fs')
 const os = require('os')
 const path = require('path')
