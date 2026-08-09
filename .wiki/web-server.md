@@ -452,6 +452,43 @@ Two related things worth not re-deriving:
   intact but out of the schedule; `available` is derived per request from the pool scan, never
   persisted.
 
+## Opponent choice: two different seeds, and a counter that is deliberately not `games`
+
+Side B is a **seeded weighted draw**, not the nearest rating. The steer was that ELO assumes a
+transitive skill ordering while these bot strategies are intransitive (A beats B, B beats C, C beats
+A is normal), so a bot that only ever plays its rating neighbours has a matchup record, not a
+rating. Weight is `exp(-|Δrating| / bandFor(a,b)) / (1 + pairAttempts)` (`elo.js`). Four things a
+reader can't re-derive:
+
+- **THERE ARE NOW TWO SEEDS AND THEY ARE UNRELATED.** The "no seed is passed" decision further down
+  this page is about the **match engine** seed and still stands unchanged (a fixed one would replay
+  one identical game per rematch and add no information). The **pairing** seed is new, lives in
+  `paths().PAIR_SEED` / `ARENA_PAIR_SEED`, is resolved once per `arena.start()` and logged. Don't
+  reconcile them; they answer different questions.
+- **`pairAttempts` counts SCHEDULED matches, not games — on purpose.** It is incremented exactly
+  where `appendMatch` is, so an `unrated` match counts, unlike `games`. Reason: an unrated-but-`done`
+  match raises neither `games` nor `failures` (`arena.js` `classify` returns `failed: false` for a
+  scoreless `done`), so without counting the attempt a pair that reliably fails to score would keep
+  full sampling weight and be redrawn indefinitely. Don't "fix the inconsistency" by making it
+  rated-only. **Note this does not fix the related A-side problem** — a never-scoring bot keeps
+  `games: 0` and so stays least-played and keeps being elected side A forever. That is a
+  pre-existing live-spin on the A side, filed as its own card; `pairAttempts` only stops the new
+  weighting from reinforcing one dead *pair*.
+- **Counts are never back-derived from `matches`.** That log truncates at `MAX_HISTORY = 500`, so
+  reconstructing counts from it silently makes long-standing pairings look fresh — the exact bias the
+  counter exists to remove. This is why v1→v2 starts them empty rather than replaying the log.
+- **Proximity is a soft kernel, not a top-N cutoff**, and that was the point of the change: a rank
+  cutoff has a knife-edge at its boundary (the bot just outside is never played, however close) and
+  degenerates to "everyone" in a 3-bot pool, i.e. does nothing where the pool is smallest. The band
+  widens while *either* side is provisional, because a Δ computed from two unsettled ratings is noise.
+
+`elo.json` went to **schema v2** for this, and v1 is the one version that migrates instead of being
+refused. **It is a one-way door**: `elo-store.load()` tests `!== SCHEMA_VERSION` (not `>`), so an
+older build refuses a v2 file just as loudly. The migration therefore copies the v1 file to
+`elo.json.v1.bak` with `COPYFILE_EXCL` (never clobbering an older backup) and its `console.warn`
+says the rollback will be refused. If you bump the version again, keep that copy-aside — the file
+holds rating history nobody can regenerate.
+
 ## The arena reuses match.js untouched — and must stand down before the match reap
 
 The loop calls `match.start()` with a side + version exactly like the Match tab, which is the whole
@@ -486,7 +523,8 @@ no `dotnet build`). It changes nothing about build inputs, key material or `matc
   problem; a match that *failed* is, and after N in a row the arena stops with `lastError` rather
   than spinning. A bot that merely crashed mid-game still has the lower score, so it loses
   normally — only the **absence** of scores is unrated.
-- **No seed is passed.** With a fixed seed every rematch of a pair would replay one identical game
+- **No MATCH seed is passed** (distinct from the *pairing* seed above — see the two-seeds note).
+  With a fixed seed every rematch of a pair would replay one identical game
   and add no information; the engine picking a fresh game each time is the point.
 
 ## Transcript rendering is node, shared by archive + web

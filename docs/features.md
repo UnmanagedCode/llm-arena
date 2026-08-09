@@ -94,10 +94,24 @@ Start it with `make web` (default http://localhost:8930). Tabs:
     a settled rating. A **draw** (equal engine scores) scores 0.5 to each side. A match that
     reported **no scores** (a `failCause`, or a match that failed outright) is logged `unrated` and
     changes no rating and no game count.
-  - **Pairing** is least-played-first, then closest rating, and with ≥3 competitors never an
-    immediate rematch — so a new submission is rated promptly rather than waiting out a
-    round-robin. Matches are played **without a seed**, so a rematch of the same pair is a new
-    game. Unchanged sources are played from the match build cache, so a rematch skips compiling.
+  - **Pairing** is least-played-first for one side, then a **weighted random draw** for the
+    opponent — so a new submission is rated promptly rather than waiting out a round-robin, and
+    no bot ends up measured against only its two rating neighbours. ELO assumes a transitive
+    skill ordering and these strategies are intransitive (A beats B, B beats C, C beats A), so
+    opponent variety is what makes a rating mean anything. A candidate's weight is its rating
+    proximity, `exp(-|Δrating| / band)`, divided by `1 + ` the number of times that exact pair
+    has already been scheduled. Consequences:
+    - A close match is the likeliest draw, but a distant one is only **rare, never excluded** —
+      the upset that reveals an intransitive matchup still gets played.
+    - The `band` is `elo.T_SETTLED`, widened to `elo.T_PROVISIONAL` while **either** side is
+      still provisional: an unsettled rating is too noisy to filter opponents tightly around.
+    - Pair counts persist in `elo.json` as `pairAttempts`. They count **scheduled matches**,
+      including `unrated` ones — unlike `games`, which only counts rated results.
+  - The opponent draw is **seeded**. `GET /api/arena` does not carry the seed, but the arena logs
+    it when it starts (`arena: opponent sampling seed <n>`), so a pairing stream can be replayed
+    afterwards by setting `ARENA_PAIR_SEED` to that value. Separately, **matches** are still
+    played **without** a seed, so a rematch of the same pair is a new game. Unchanged sources are
+    played from the match build cache, so a rematch skips compiling.
   - **Standings** show rank, competitor, rating, games, W/L/D and last played, live-updating while
     running, next to a recent-match log with each game's score and rating deltas. A competitor
     whose run was deleted becomes **unavailable** (kept in the table, not scheduled). If a run tag

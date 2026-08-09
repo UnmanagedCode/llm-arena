@@ -104,7 +104,10 @@ function runEnv(root, extra = {}) {
 function clearEnv() {
   for (const k of ['HARNESS_DIR', 'MCP_DIR', 'CHALLENGE_DIR', 'RUNS_DIR', 'LOGS_DIR', 'WORK_ROOT', 'CLAUDE', 'PROMPT', 'RUN_ONE_CMD', 'MAKE', 'OLLAMA_URL', 'ARENA_REPLAY_PORT', 'CLAUDE_MODELS_FILE', 'OLLAMA_MODELS_FILE', 'FAKE_BLOCK', 'FAKE_DUMP_ENV', 'RESUME_SID', 'RESUME_SRC', 'MAX_BUDGET', 'STUB_OUT', 'OPENROUTER_API_KEY', 'OPENROUTER_BASE_URL', 'OPENROUTER_AUTO_COMPACT_WINDOW',
     'FAKE_MAKE_LOG', 'FAKE_MAKE_FAIL', 'FAKE_MAKE_SCORES', 'FAKE_MAKE_HANG', 'FAKE_MAKE_REPLAY', 'FAKE_MAKE_REPLAY_LATE', 'FAKE_MAKE_REPLAY_STUBBORN', 'FAKE_MAKE_REPLAY_LINGER', 'FAKE_MAKE_NO_BUILD_OUTPUT',
-    'DOTNET', 'FAKE_DOTNET_VERSION', 'ARENA_BUILD_CACHE', 'ARENA_BUILD_CACHE_DIR', 'ARENA_ELO_FILE', 'OPP_BUILD_LOG']) {
+    // ARENA_PAIR_SEED is a plain integer, NOT a path, so it belongs here and not in
+    // EXTRA_PATH_KEYS (which assertManaged()s every value it is given). Leaking one
+    // between tests would silently pin the arena's opponent sampling.
+    'DOTNET', 'FAKE_DOTNET_VERSION', 'ARENA_BUILD_CACHE', 'ARENA_BUILD_CACHE_DIR', 'ARENA_ELO_FILE', 'ARENA_PAIR_SEED', 'OPP_BUILD_LOG']) {
     delete process.env[k]
   }
   // web/lib/paths.js falls back to HARNESS_DIR-relative defaults for exactly these

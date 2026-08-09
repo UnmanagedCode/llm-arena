@@ -7,12 +7,21 @@
 // with no `dotnet build` at all (see build-cache.js). Nothing here touches build
 // inputs, key material or match.sh's compiler flags, so CACHE_VERSION stays v1.
 //
+// Opponent choice is a SEEDED weighted draw (elo.pickPair). The seed is resolved
+// once per start() — ARENA_PAIR_SEED, else drawn from crypto and logged — which is
+// what makes a pairing stream reproducible from a bug report. Not to be confused
+// with the MATCH seed, which the arena still deliberately omits (a fixed one would
+// replay one identical game per rematch and add no information).
+//
 // ONE MATCH AT A TIME, by decision: two concurrent `dotnet build`s contend on the
 // shared NuGet restore lock (the reason mcp/runner/match.sh builds its two sides
 // sequentially), this box also runs LLM harness runs, and a serial loop makes the
 // persisted match log a true total order with no write races on elo.json.
+const crypto = require('crypto')
 const { EventEmitter } = require('events')
 const { HttpError } = require('./errors')
+const pathsFn = require('./paths')
+const { makeRng } = require('./rng')
 const elo = require('./elo')
 const store = require('./elo-store')
 const pool = require('./elo-pool')
@@ -36,6 +45,8 @@ let failures = 0
 let loopPromise = null
 let retained = [] // arena match ids still held in match.js's ring
 let wake = null // resolver that cancels an in-progress sleep()
+let rng = null // seeded opponent sampler, built once per start()
+let pairSeed = null // the seed behind it, logged so a pairing stream can be replayed
 const stopWaiters = new Set() // settle() callbacks fired by stop()
 
 // A sleep the stop button can cut short, so Stop is immediate even while idling.
@@ -169,6 +180,10 @@ async function playAndRecord(pair, rows) {
     ratingBefore: result.ratingBefore,
     delta: result.delta,
   })
+  // One log entry, one attempt — including `unrated` (see elo-store.bumpPair). The
+  // two paths above that record nothing (stopped mid-match, retired mid-match) have
+  // already returned, so a pair is never charged for a match that left no trace.
+  store.bumpPair(db, a.id, b.id)
   store.save(db)
   if (finished) retain(started.id)
   emit()
@@ -185,7 +200,7 @@ async function loop() {
         emit()
       }
       const rows = pool.view(db, entries)
-      const pair = elo.pickPair(rows, db.matches)
+      const pair = elo.pickPair(rows, { pairAttempts: db.pairAttempts, rng })
       if (!pair) {
         const playable = rows.filter((c) => c.available && !c.retired).length
         idleReason = `waiting for at least 2 playable solutions in the pool (have ${playable})`
@@ -225,7 +240,17 @@ async function loop() {
 
 function start() {
   if (running) throw new HttpError(409, 'the arena is already running')
+  // Config before state, so a malformed ARENA_PAIR_SEED fails with nothing loaded.
+  // One sampler per run. The seed is announced on BOTH the server's stdout and the
+  // arena's own log stream, so whoever asks "why did it keep pairing those two?"
+  // can replay the exact stream via ARENA_PAIR_SEED without having set it up front.
+  const seed = pathsFn().PAIR_SEED ?? crypto.randomInt(0, 2 ** 32)
   db = store.load() // corrupt/unknown-version store fails loudly here
+  pairSeed = seed
+  rng = makeRng(pairSeed)
+  const seedLine = `arena: opponent sampling seed ${pairSeed} (replay with ARENA_PAIR_SEED=${pairSeed})`
+  console.log(seedLine)
+  bus.emit('log', `${seedLine}\n`)
   running = true
   lastError = null
   idleReason = null
@@ -290,6 +315,8 @@ function status() {
 function reset() {
   stop()
   db = null
+  rng = null
+  pairSeed = null
   loopPromise = null
   retained = []
   lastError = null

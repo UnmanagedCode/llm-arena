@@ -29,15 +29,16 @@ const sample = () => ({
     },
   },
   matches: [{ at: '2026-08-02T00:00:00.000Z', matchId: 'm-1', a: 'r1@submit-001', b: 'r2@final', scores: { a: 7, b: 3 }, result: 'a', reason: null, ratingBefore: { a: 1200, b: 1200 }, delta: { a: 20, b: -20 } }],
+  pairAttempts: { 'r1@submit-001|r2@final': 3 },
 })
 
 test('a missing store file is a fresh arena, not an error', () => {
   storeEnv(tmp())
   const s = store().load()
-  assert.deepEqual(s, { version: store().SCHEMA_VERSION, updatedAt: null, competitors: {}, matches: [] })
+  assert.deepEqual(s, { version: store().SCHEMA_VERSION, updatedAt: null, competitors: {}, matches: [], pairAttempts: {} })
 })
 
-test('save → load round-trips competitors and the match log exactly', () => {
+test('save → load round-trips competitors, the match log and pair attempts exactly', () => {
   const file = storeEnv(tmp())
   const written = sample()
   store().save(written)
@@ -45,6 +46,7 @@ test('save → load round-trips competitors and the match log exactly', () => {
   const read = store().load()
   assert.deepEqual(read.competitors, written.competitors)
   assert.deepEqual(read.matches, written.matches)
+  assert.deepEqual(read.pairAttempts, written.pairAttempts)
   assert.equal(read.version, store().SCHEMA_VERSION)
 })
 
@@ -87,6 +89,71 @@ test('the cap survives a save/load cycle', () => {
   assert.equal(store().load().matches.length, store().MAX_HISTORY)
 })
 
+// --- pair attempts + the v1 -> v2 migration ---------------------------------
+
+test('bumpPair counts a pair once per call, symmetrically, without saving', () => {
+  const file = storeEnv(tmp())
+  const s = store().empty()
+  assert.equal(store().bumpPair(s, 'b@final', 'a@final'), 'a@final|b@final', 'the key is order-insensitive')
+  store().bumpPair(s, 'a@final', 'b@final') // the same pair, named the other way round
+  assert.deepEqual(s.pairAttempts, { 'a@final|b@final': 2 }, 'one counter, not two')
+  assert.equal(fs.existsSync(file), false, 'bumpPair must not write: the caller batches one save per match')
+})
+
+test('a version 1 store migrates forward with EMPTY pair attempts, not counts back-derived from the log', () => {
+  const file = storeEnv(tmp())
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const v1 = {
+    version: 1,
+    updatedAt: '2026-08-01T00:00:00.000Z',
+    competitors: { 'r1@submit-001': { id: 'r1@submit-001', rating: 1310.5, games: 12, wins: 8, losses: 3, draws: 1 } },
+    // A log that ALREADY records this pair playing: the migration must not read it.
+    // The log truncates at MAX_HISTORY, so back-deriving would make long-standing
+    // pairings look fresh in exactly the cases the counter exists to catch.
+    matches: [{ at: 'm1', a: 'r1@submit-001', b: 'r2@final', result: 'a' }],
+  }
+  fs.writeFileSync(file, JSON.stringify(v1))
+
+  const read = store().load()
+  assert.equal(read.version, 2, 'a v1 store is migrated, not refused')
+  assert.deepEqual(read.pairAttempts, {}, 'counts start empty and rebuild as the arena plays')
+  assert.deepEqual(read.competitors, v1.competitors, 'ratings survive the migration untouched')
+  assert.deepEqual(read.matches, v1.matches, 'the match log survives the migration untouched')
+  assert.equal(read.updatedAt, v1.updatedAt)
+})
+
+test('migrating keeps the version 1 file aside, and never clobbers an existing backup', () => {
+  const file = storeEnv(tmp())
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const body = JSON.stringify({ version: 1, competitors: {}, matches: [] })
+  fs.writeFileSync(file, body)
+
+  store().load()
+  const backup = `${file}.v1.bak`
+  assert.equal(fs.readFileSync(backup, 'utf8'), body, 'the pre-migration bytes are recoverable for a rollback')
+
+  // A second load (e.g. status() before start()) must leave the FIRST backup alone —
+  // otherwise a v2 file written in between would overwrite the only v1 copy.
+  fs.writeFileSync(file, JSON.stringify({ version: 1, competitors: { later: {} }, matches: [] }))
+  store().load()
+  assert.equal(fs.readFileSync(backup, 'utf8'), body, 'the original backup is never overwritten')
+})
+
+test('a migrated store is written back as version 2 and carries its pair attempts', () => {
+  const file = storeEnv(tmp())
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, JSON.stringify({ version: 1, competitors: {}, matches: [] }))
+
+  const migrated = store().load()
+  store().bumpPair(migrated, 'x@final', 'y@final')
+  store().save(migrated)
+
+  const onDisk = JSON.parse(fs.readFileSync(file, 'utf8'))
+  assert.equal(onDisk.version, 2)
+  assert.deepEqual(onDisk.pairAttempts, { 'x@final|y@final': 1 })
+  assert.deepEqual(store().load().pairAttempts, { 'x@final|y@final': 1 }, 'and it reloads without re-migrating')
+})
+
 // --- loud refusals ----------------------------------------------------------
 
 test('an unparseable store fails loudly instead of resetting the ratings', () => {
@@ -105,7 +172,22 @@ test('a store from an unknown schema version is refused', () => {
   const file = storeEnv(tmp())
   fs.mkdirSync(path.dirname(file), { recursive: true })
   fs.writeFileSync(file, JSON.stringify({ version: store().SCHEMA_VERSION + 1, competitors: {}, matches: [] }))
-  assert.throws(() => store().load(), /version 2.*understands 1/)
+  assert.throws(() => store().load(), new RegExp(`version ${store().SCHEMA_VERSION + 1}.*understands ${store().SCHEMA_VERSION}`))
+})
+
+test('a v2 store whose pairAttempts is not an object is refused', () => {
+  const file = storeEnv(tmp())
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  const base = { version: store().SCHEMA_VERSION, competitors: {}, matches: [] }
+  for (const bad of [undefined, null, [], 5, 'x']) {
+    fs.writeFileSync(file, JSON.stringify({ ...base, pairAttempts: bad }))
+    assert.throws(() => store().load(), (e) => {
+      assert.equal(e.status, 500)
+      assert.match(e.message, /no pairAttempts object/)
+      assert.match(e.message, /move it aside/)
+      return true
+    }, `expected refusal for pairAttempts: ${JSON.stringify(bad)}`)
+  }
 })
 
 test('a store missing its version is refused rather than assumed current', () => {

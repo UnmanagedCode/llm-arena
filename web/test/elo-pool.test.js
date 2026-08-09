@@ -195,8 +195,13 @@ test('a retired generation is excluded from play but stays in the standings', ()
   assert.equal(rows.length, 3, 'the retired record is still listed')
   assert.equal(byId['r1@submit-001'].available, false)
   assert.equal(byId['r1@submit-001#2'].available, true)
-  const pair = require('../lib/elo').pickPair(rows, [])
-  assert.ok(![pair.a, pair.b].includes('r1@submit-001'), 'a retired competitor is never scheduled')
+  // Seeded, and over enough draws that "never scheduled" is a real claim about the
+  // weighted opponent sampling rather than one lucky roll.
+  const rng = require('../lib/rng').makeRng(11)
+  for (let i = 0; i < 50; i++) {
+    const pair = require('../lib/elo').pickPair(rows, { rng })
+    assert.ok(![pair.a, pair.b].includes('r1@submit-001'), 'a retired competitor is never scheduled')
+  }
 })
 
 test('a retirement warning persists across rescans (derived from the store)', () => {

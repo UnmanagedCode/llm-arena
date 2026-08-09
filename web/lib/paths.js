@@ -25,6 +25,24 @@ function replayPort() {
   return n
 }
 
+// Seed for the arena's opponent sampling (elo.pickPair via rng.js), or null when
+// unset — in which case arena.start() draws a fresh one from crypto and LOGS it, so
+// a pairing stream stays reproducible after the fact without having set this in
+// advance. Set it only to replay a known stream.
+// Same loud-here discipline as ARENA_REPLAY_PORT: a malformed value would otherwise
+// become NaN and silently poison every draw. Plain decimal digits only, because
+// Number() would also accept '0x1F4', '1e4' and ' 7 '. Unlike a port, 0 is a
+// perfectly good seed and is accepted.
+function pairSeed() {
+  const raw = process.env.ARENA_PAIR_SEED
+  if (!raw) return null
+  const n = /^(0|[1-9]\d*)$/.test(raw) ? Number(raw) : NaN
+  if (!(Number.isInteger(n) && n >= 0 && n <= 4294967295)) {
+    throw new HttpError(500, `ARENA_PAIR_SEED must be a decimal integer 0-4294967295 (got '${raw}')`)
+  }
+  return n
+}
+
 // Where match builds are cached for reuse (build-cache.js). A cached dll path is
 // substituted into an agent command, and the engine tokenises those on whitespace
 // (mcp/runner/match.sh guards OUT the same way), so a path containing whitespace
@@ -62,6 +80,7 @@ module.exports = function paths() {
     // The ELO arena's persistent ratings + match log (lib/elo-store.js). Lives
     // under harness/ beside the other run state, and is gitignored there.
     ELO_FILE: process.env.ARENA_ELO_FILE || path.join(HARNESS_DIR, 'arena', 'elo.json'),
+    PAIR_SEED: pairSeed(), // see above: explicit override, or null → arena.start() draws + logs one
     CLAUDE: process.env.CLAUDE || '',
     OLLAMA_URL: process.env.OLLAMA_URL || 'http://localhost:11434',
     REPLAY_PORT: replayPort(), // see above: explicit override, or null → replay.js allocates
