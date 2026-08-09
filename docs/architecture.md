@@ -232,17 +232,35 @@ Four modules, split by responsibility, over the existing match path:
 
 | Module | Responsibility |
 |---|---|
-| `web/lib/elo.js` | Pure decisions: `expected`/`kFor`/`applyResult`/`pickPair`/`rank` + the tuning constants. No disk, no clock. |
-| `web/lib/elo-store.js` | `elo.json` load/save (atomic, versioned), `appendMatch` + the `MAX_HISTORY` trim. |
+| `web/lib/elo.js` | Pure decisions: `expected`/`kFor`/`applyResult`/`rank`, the pairing kernel (`pairKey`/`bandFor`/`pairWeight`/`pickPair`) + the tuning constants. No disk, no clock, and no `Math.random()` — chance is injected. |
+| `web/lib/rng.js` | `makeRng(seed)` — the seeded generator `pickPair` samples with (mulberry32, no dependency). |
+| `web/lib/elo-store.js` | `elo.json` load/save (atomic, versioned, v1→v2 migration), `appendMatch` + the `MAX_HISTORY` trim, `bumpPair`. |
 | `web/lib/elo-pool.js` | Disk discovery (`scanPool`), admission + slot-identity policing (`admit`), the read-only standings `view`, and `sideFor` (competitor → Match side + version). |
 | `web/lib/arena.js` | The scheduler loop; the only writer of the store. Exposes `start`/`stop`/`status`/`bus`. |
 
 **Loop** (one iteration): `scanPool()` → `admit()` (persist + emit if anything changed) →
-`view()` → `elo.pickPair()`; nothing to pair → set `idleReason`, sleep `IDLE_POLL_MS`, rescan.
-Otherwise `match.start({a,aVersion,b,bVersion})` — **the unmodified Match path**, so
-`build-cache` applies for free and an unchanged source is played via `ACMD=` with no compile —
-then await the match's `status:<id>` bus event, classify, `elo.applyResult`, `appendMatch`, `save`,
-emit. The in-flight match's `log:<id>` events are forwarded to the arena's own `log` event.
+`view()` → `elo.pickPair(rows, {pairAttempts, rng})`; nothing to pair → set `idleReason`, sleep
+`IDLE_POLL_MS`, rescan. Otherwise `match.start({a,aVersion,b,bVersion})` — **the unmodified Match
+path**, so `build-cache` applies for free and an unchanged source is played via `ACMD=` with no
+compile — then await the match's `status:<id>` bus event, classify, `elo.applyResult`,
+`appendMatch`, `bumpPair`, `save`, emit. The in-flight match's `log:<id>` events are forwarded to
+the arena's own `log` event.
+
+- **Opponent choice is a seeded weighted draw.** Side A is the least-played competitor
+  (deterministic, and what equalises game counts); side B is sampled over every other candidate
+  with weight `exp(-|Δrating| / bandFor(a,b)) / (1 + pairAttempts)`. A soft kernel rather than a
+  top-N cutoff, because a cutoff has a knife-edge at its boundary and collapses to "everyone" in a
+  small pool. `bandFor` widens `T_SETTLED → T_PROVISIONAL` while **either** side is provisional
+  (Glicko-flavoured, without adopting Glicko). Rationale for the constants is in `elo.js`.
+- **The RNG is resolved once per `start()`** — `paths().PAIR_SEED` (`ARENA_PAIR_SEED`, validated
+  like `ARENA_REPLAY_PORT`) or `crypto.randomInt`, then logged to stdout *and* the arena's `log`
+  stream so a stream is replayable after the fact. `reset()` clears it. Not to be confused with the
+  **match** seed, which the arena still deliberately omits.
+- **`pairAttempts` counts attempts, not games.** Incremented exactly where `appendMatch` is
+  (one log entry, one attempt), so `unrated` counts — deliberately unlike `games`. The two paths
+  that record nothing (stopped mid-match, retired mid-match) return before both. See
+  `elo-store.bumpPair` for why: an unrated match raises neither `games` nor the failure count, so
+  an uncounted attempt would let a never-scoring pair hold full sampling weight forever.
 
 - **One match at a time, by decision.** Two concurrent `dotnet build`s contend on the shared NuGet
   restore lock (the reason `match.sh` builds its two sides sequentially), the same box runs LLM
@@ -292,12 +310,20 @@ emit. The in-flight match's `log:<id>` events are forwarded to the arena's own `
   its opponents' dll copies (gitignored; rsync-excluded, so each `.work/<tag>` copy resolves its
   own and takes them with it when the copy is removed).
 - `harness/arena/elo.json` — the ELO arena's ratings + match log (gitignored, `ARENA_ELO_FILE`).
-  One JSON object: `{version, updatedAt, competitors:{<id>:{…}}, matches:[…]}`, `matches` capped at
-  `elo-store.MAX_HISTORY` (newest last). Written by copy-to-`.tmp-…`-then-`rename`, so a reader
-  never sees a partial store. `version` is `elo-store.SCHEMA_VERSION`; a store that is unparseable
+  One JSON object: `{version, updatedAt, competitors:{<id>:{…}}, matches:[…], pairAttempts:{}}`,
+  `matches` capped at `elo-store.MAX_HISTORY` (newest last), `pairAttempts` keyed
+  `<idLo>|<idHi>` (`elo.pairKey`; `|` is unambiguous because a pool tag is
+  `[A-Za-z0-9._-]+`). Written by copy-to-`.tmp-…`-then-`rename`, so a reader never sees a partial
+  store. `version` is `elo-store.SCHEMA_VERSION`; a store that is unparseable, structurally wrong
   or carries an unknown version is **refused loudly** (both read and start) instead of being
   replaced with an empty one — the message says to move it aside. Deliberately outlives the server:
   the arena resumes its ratings across restarts.
+  - **v1 → v2 is the one version that migrates rather than being refused.** v1 had no
+    `pairAttempts`; it is added **empty**, never back-derived from `matches` (that log truncates at
+    `MAX_HISTORY`, so reconstructing it would make long-standing pairings read as fresh). The
+    pre-migration file is copied to `elo.json.v1.bak` (`COPYFILE_EXCL`, so an existing backup is
+    never clobbered) because an older build's `load()` refuses v2 outright — the `console.warn`
+    says so. Best-effort: a failed copy warns and never fails the load.
 - `web/data/claude-models.json` — the curated editable claude model list.
 
 All web paths are overridable via env (see web/README.md) — the seam tests use.

@@ -59,10 +59,12 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   snapshot, plus — only for a **finished** run with **no submit** — its highest `test-NNN.cs`, else
   its final `solution.cs`. New submissions join automatically at a provisional rating. Standings
   (rating, games, W/L/D) and a recent-match log with rating deltas live-update over SSE. Ratings,
-  counts and the log persist to `harness/arena/elo.json` (`ARENA_ELO_FILE`), so the arena resumes
-  after a stop or a server restart. Unchanged sources are played from the match build cache, so a
-  rematch skips compiling. See `../docs/features.md` for the pool rule, K-factor/draw handling, and
-  the retired/unavailable states.
+  counts, the log and the per-pair scheduling counts persist to `harness/arena/elo.json`
+  (`ARENA_ELO_FILE`), so the arena resumes after a stop or a server restart. Opponents are drawn at
+  random weighted by rating proximity and damped by how often that pair has already played, so no
+  bot is measured against only its rating neighbours. Unchanged sources are played from the match
+  build cache, so a rematch skips compiling. See `../docs/features.md` for the pool rule, the
+  pairing weights, K-factor/draw handling, and the retired/unavailable states.
 - **Replay** — serve any archived replay through the CodinGame viewer (iframed). The viewer is
   reverse-proxied through the app on a relative path (`/replay/view/test.html`) so it works when
   the app is served over LAN/code-hub (which fronts only the app port, not the loopback replay
@@ -127,7 +129,10 @@ allocates an ephemeral free port per start so instances never collide; when set 
 decimal integer 1–65535 — anything else is **fatal at startup** with a one-line config error) ·
 `DOTNET` (dotnet — forwarded to `make match`) · `ARENA_BUILD_CACHE` (`0` disables match-build
 reuse) · `ARENA_BUILD_CACHE_DIR` (`mcp/.match-build-cache`; whitespace in it is **fatal at
-startup**) · `ARENA_ELO_FILE` (`harness/arena/elo.json` — the ELO arena's ratings + match log) ·
+startup**) · `ARENA_ELO_FILE` (`harness/arena/elo.json` — the ELO arena's ratings, match log and pair counts) ·
+`ARENA_PAIR_SEED` (seed for the arena's opponent sampling; unset → a fresh one per start, logged
+as `arena: opponent sampling seed <n>` so a stream can be replayed afterwards. When set it must be
+a decimal integer 0–4294967295 — anything else is **fatal at startup**) ·
 `CLAUDE_MODELS_FILE` · `OLLAMA_MODELS_FILE`. Defaults resolve relative to the repo.
 
 ## Backends

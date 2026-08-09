@@ -318,6 +318,99 @@ test('an idle arena with fewer than two competitors says so instead of spinning'
   assert.equal(arena.status().competitors.length, 1)
 })
 
+// --- opponent sampling ------------------------------------------------------
+
+test('every recorded match charges exactly one canonical pair counter', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  seedCompetitor(runsDir, 'gamma', 'class Gamma {}')
+  const arena = require('../lib/arena')
+  arena.start()
+  const s = await waitForMatches(eloFile, 5)
+  arena.stop()
+  await arena.whenIdle()
+
+  const elo = require('../lib/elo')
+  const counts = s.pairAttempts
+  const totalAttempts = Object.values(counts).reduce((n, v) => n + v, 0)
+  assert.equal(totalAttempts, s.matches.length, 'one log entry, one attempt — no double counting, none missed')
+  for (const [key, n] of Object.entries(counts)) {
+    assert.ok(Number.isInteger(n) && n > 0, `${key} must hold a positive integer, got ${n}`)
+    const ids = key.split('|')
+    assert.equal(ids.length, 2, `${key} must name exactly two competitors`)
+    assert.deepEqual(ids, [...ids].sort(), `${key} must be stored in canonical order`)
+    assert.equal(elo.pairKey(ids[1], ids[0]), key, 'and round-trip through pairKey either way round')
+    for (const id of ids) assert.ok(s.competitors[id], `${id} must be a real competitor`)
+  }
+  // Least-played-first rotates side A, so a three-bot pool cannot sit on one
+  // matchup. (How the OPPONENT is distributed is asserted in elo.test.js, where a
+  // seeded rng makes frequency claims meaningful rather than timing-dependent.)
+  const distinct = new Set(s.matches.map((m) => elo.pairKey(m.a, m.b)))
+  assert.ok(distinct.size >= 2, `expected more than one matchup over ${s.matches.length} matches, got ${[...distinct]}`)
+})
+
+test('pair counts survive a restart and keep accumulating', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root)
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  arena.start()
+  const before = await waitForMatches(eloFile, 2)
+  arena.stop()
+  await arena.whenIdle()
+  arena.reset()
+  require('../lib/match').reset()
+
+  const key = require('../lib/elo').pairKey('alpha@submit-001', 'beta@submit-001')
+  assert.ok(before.pairAttempts[key] >= 2, 'the first session counted its matches')
+
+  arena.start() // resumes from disk, not from an empty table
+  const after = await waitForMatches(eloFile, before.matches.length + 2)
+  arena.stop()
+  await arena.whenIdle()
+  assert.ok(after.pairAttempts[key] > before.pairAttempts[key], 'the counter continued rather than restarting')
+  assert.equal(after.pairAttempts[key], after.matches.length, 'and still matches the log exactly')
+})
+
+test('the sampling seed is announced so a pairing stream can be replayed', async () => {
+  const root = tmp()
+  const { runsDir } = arenaEnv(root, { ARENA_PAIR_SEED: '4242' })
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  const lines = []
+  const onLog = (text) => lines.push(text)
+  arena.bus.on('log', onLog) // subscribe first: start() announces it immediately
+  try {
+    arena.start()
+  } finally {
+    arena.bus.off('log', onLog)
+  }
+  arena.stop()
+  await arena.whenIdle()
+  const announced = lines.join('')
+  assert.match(announced, /seed 4242/, 'the effective seed must reach the arena log')
+  assert.match(announced, /ARENA_PAIR_SEED=4242/, 'and say how to replay it')
+})
+
+test('a malformed ARENA_PAIR_SEED is fatal at start, not silently NaN', async () => {
+  const root = tmp()
+  const { runsDir } = arenaEnv(root, { ARENA_PAIR_SEED: '0x10' })
+  seedCompetitor(runsDir, 'alpha', 'class Alpha {}')
+  seedCompetitor(runsDir, 'beta', 'class Beta {}')
+  const arena = require('../lib/arena')
+  assert.throws(() => arena.start(), /ARENA_PAIR_SEED must be a decimal integer/)
+  // Config resolution is loud on every path that reads it, not just start — the same
+  // discipline as ARENA_BUILD_CACHE_DIR, and why server.js resolves paths before
+  // listen(). A bad seed is therefore fatal at boot rather than a surprise later.
+  assert.throws(() => arena.status(), /ARENA_PAIR_SEED must be a decimal integer/)
+  delete process.env.ARENA_PAIR_SEED
+  assert.equal(arena.status().running, false, 'and the refused start left nothing running')
+})
+
 // --- failures ---------------------------------------------------------------
 
 test('a failed match is logged unrated and leaves both ratings untouched', async () => {
@@ -339,6 +432,14 @@ test('a failed match is logged unrated and leaves both ratings untouched', async
     assert.equal(c.rating, elo.START_RATING, 'a match that never produced scores must not move a rating')
     assert.equal(c.games, 0, 'nor count as a game played')
   }
+  // But it DOES count as a scheduling attempt — the counters are deliberately not
+  // `games`. An unrated match raises neither `games` nor the consecutive-failure
+  // count, so a pair that reliably fails to score would otherwise keep its full
+  // sampling weight and be re-drawn forever.
+  const attempts = Object.entries(s.pairAttempts)
+  assert.equal(attempts.length, 1, `one pair was scheduled, so one counter (got ${JSON.stringify(s.pairAttempts)})`)
+  assert.equal(attempts[0][0], elo.pairKey('alpha@submit-001', 'beta@submit-001'))
+  assert.equal(attempts[0][1], s.matches.length, 'one log entry, one attempt — unrated included')
 })
 
 test('the arena stops loudly after MAX_CONSECUTIVE_FAILURES', async () => {
@@ -410,8 +511,8 @@ test('a store written by an unknown schema version blocks start loudly', async (
   fs.mkdirSync(path.dirname(eloFile), { recursive: true })
   fs.writeFileSync(eloFile, JSON.stringify({ version: 99, competitors: {}, matches: [] }))
   const arena = require('../lib/arena')
-  assert.throws(() => arena.start(), /understands 1/)
+  assert.throws(() => arena.start(), new RegExp(`understands ${require('../lib/elo-store').SCHEMA_VERSION}`))
   // The read path must surface the same refusal rather than an empty table that
   // looks like "no ratings yet".
-  assert.throws(() => arena.status(), /understands 1/)
+  assert.throws(() => arena.status(), new RegExp(`understands ${require('../lib/elo-store').SCHEMA_VERSION}`))
 })

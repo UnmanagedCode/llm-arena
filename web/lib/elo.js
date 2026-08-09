@@ -1,6 +1,7 @@
 // The ELO algorithm: rating updates and pairing selection. Pure decisions only —
 // no disk, no clock, no process state — so every rule here is directly testable
-// and the scheduler (arena.js) owns all the I/O.
+// and the scheduler (arena.js) owns all the I/O. Chance is INJECTED for the same
+// reason (pickPair's `rng`), never reached for: this module calls no Math.random().
 //
 // A competitor is a plain record: { id, rating, games, wins, losses, draws,
 // retired?, available? }. Nothing here mutates its input; updates come back as
@@ -13,6 +14,22 @@ const START_RATING = 1200
 const PROVISIONAL_GAMES = 10
 const K_PROVISIONAL = 40
 const K_SETTLED = 20
+
+// Opponent-sampling band (see pairWeight): the rating gap at which a candidate is
+// e-times less likely to be drawn than an evenly-matched one.
+//
+// 150 comes from information content. At a 150-point gap the favourite's expected
+// score is 0.70 and the weight is e^-1 ~= 0.37; at 400 it is 0.91 and ~0.07. So a
+// heavy mismatch still plays roughly 1 game in 14 relative to an even one — rare,
+// but never impossible, which is exactly what noticing an INTRANSITIVE upset needs
+// (A beats B, B beats C, C beats A is normal for these bots, and a rating measured
+// against two rating-neighbours only is a matchup record, not a rating).
+const T_SETTLED = 150
+// A provisional bot moves at K_PROVISIONAL = 40, so its own rating can still travel
+// several hundred points; filtering opponents tightly around a number that is itself
+// +/-200 filters on noise. Doubling the band while EITHER side is unsettled is
+// Glicko-flavoured RD widening without adopting Glicko.
+const T_PROVISIONAL = 300
 
 function round2(n) {
   return Math.round(n * 100) / 100
@@ -92,41 +109,89 @@ function playable(competitors) {
   return competitors.filter((c) => !c.retired && c.available !== false)
 }
 
-function samePair(m, x, y) {
-  return (m.a === x && m.b === y) || (m.a === y && m.b === x)
+// The key under which a pair's scheduling count is persisted (elo-store.js's
+// `pairAttempts`). Order-insensitive, so a@b and b@a are one counter.
+//
+// `|` is unambiguous for the same reason `@` and `#` are in a competitor id (see
+// elo-pool.js): a pool tag is validated `[A-Za-z0-9._-]+` (history.js) and scanPool
+// skips any tag that isn't, versions are `submit-NNN`/`test-NNN`/`final`, and the
+// generation suffix is `#<digits>`.
+function pairKey(x, y) {
+  return x < y ? `${x}|${y}` : `${y}|${x}`
+}
+
+// The sampling band for one prospective pair. Widened while EITHER side is still
+// provisional, because the gap being measured is only as trustworthy as the two
+// ratings it is computed from.
+function bandFor(a, b) {
+  return isProvisional(a) || isProvisional(b) ? T_PROVISIONAL : T_SETTLED
+}
+
+// How strongly `b` is preferred as an opponent for `a`, given how many times that
+// exact pair has already been scheduled.
+//
+//   proximity  exp(-|dRating| / band)  — a SOFT kernel, deliberately not a top-N
+//              rank cutoff: a cutoff has a knife-edge at its boundary (the bot just
+//              outside it is never played, however close) and collapses to
+//              "everyone" in a small pool, where it does nothing at all.
+//   repeat     1 / (1 + attempts)      — damping, not exclusion. A just-played pair
+//              halves rather than vanishing, so it comes back around soon.
+function pairWeight(a, b, attempts = 0) {
+  const proximity = Math.exp(-Math.abs(b.rating - a.rating) / bandFor(a, b))
+  return proximity / (1 + Math.max(0, attempts || 0))
+}
+
+// Draw one of `items` with probability proportional to `weights`, using `rng`
+// (a function returning [0, 1)). `items` must already be in a deterministic order:
+// it decides both the cumulative walk and the fallback below.
+function sample(items, weights, rng) {
+  const usable = weights.map((w) => (Number.isFinite(w) && w > 0 ? w : 0))
+  const total = usable.reduce((s, w) => s + w, 0)
+  // Every weight underflowed to zero (rating gaps in the tens of thousands): fall
+  // back to the first, i.e. the nearest rating, deterministically.
+  if (!(total > 0)) return items[0]
+  let x = rng() * total
+  for (let i = 0; i < items.length; i++) {
+    x -= usable[i]
+    if (x < 0) return items[i]
+  }
+  return items[items.length - 1] // float slop, or an rng() that returned exactly 1
 }
 
 // Choose the next two bots to play, or null when there is nothing to schedule.
 //
-// Strategy: LEAST-PLAYED FIRST, then RATING PROXIMITY.
+// Strategy: LEAST-PLAYED FIRST, then WEIGHTED RANDOM by pairWeight().
 //   A = fewest games (ties: lower rating, then id) — so a newly submitted bot is
-//       rated promptly instead of waiting out a round-robin cycle.
-//   B = closest rating to A (ties: fewest games, then id) — the most informative
-//       opponent, and with >=3 candidates never the pair that just played, so the
-//       arena cannot ping-pong between the same two bots.
-// Deterministic (no RNG): same inputs always give the same pair.
-function pickPair(competitors, recentMatches = []) {
+//       rated promptly instead of waiting out a round-robin cycle. Unchanged, and
+//       it is what equalises game counts across the pool.
+//   B = sampled over EVERY other candidate, weighted by rating proximity and damped
+//       by how often that pair has already played. ELO assumes a transitive skill
+//       ordering; these bots are intransitive, so always answering "nearest rating"
+//       measured a bot against one or two strategies forever.
+//
+// `opts.rng` is REQUIRED once there is actually a draw to make, and deliberately has
+// no Math.random() default: a silent fallback is exactly how an unreproducible
+// pairing stream would creep back into this path. `opts.pairAttempts` is the
+// persisted counter map, NOT derived from the match log (which truncates, so old
+// pairings would silently read as fresh).
+function pickPair(competitors, opts = {}) {
+  const { pairAttempts = {}, rng } = opts
   const candidates = playable(competitors)
   if (candidates.length < 2) return null
+  if (typeof rng !== 'function') {
+    throw new Error('pickPair needs a seeded opts.rng (see rng.js): an unseeded draw could not be replayed')
+  }
 
   const leastPlayed = [...candidates].sort((x, y) =>
     (x.games || 0) - (y.games || 0) || x.rating - y.rating || byId(x, y))
   const a = leastPlayed[0]
 
-  let rest = leastPlayed.slice(1)
-  // Only avoid the immediate repeat when there is somewhere else to go; with
-  // exactly two candidates a rematch IS the only schedule.
-  const last = recentMatches[recentMatches.length - 1]
-  if (last && candidates.length >= 3) {
-    const others = rest.filter((c) => !samePair(last, a.id, c.id))
-    if (others.length) rest = others
-  }
-
-  rest.sort((x, y) =>
+  const rest = leastPlayed.slice(1).sort((x, y) =>
     Math.abs(x.rating - a.rating) - Math.abs(y.rating - a.rating)
     || (x.games || 0) - (y.games || 0)
     || byId(x, y))
-  return { a: a.id, b: rest[0].id }
+  const weights = rest.map((c) => pairWeight(a, c, pairAttempts[pairKey(a.id, c.id)]))
+  return { a: a.id, b: sample(rest, weights, rng).id }
 }
 
 // Standings order: strongest first. Retired competitors (their source bytes
@@ -143,6 +208,7 @@ function rank(competitors) {
 }
 
 module.exports = {
-  START_RATING, PROVISIONAL_GAMES, K_PROVISIONAL, K_SETTLED,
-  expected, kFor, isProvisional, fresh, applyResult, pickPair, rank, round2,
+  START_RATING, PROVISIONAL_GAMES, K_PROVISIONAL, K_SETTLED, T_SETTLED, T_PROVISIONAL,
+  expected, kFor, isProvisional, fresh, applyResult, rank, round2,
+  pairKey, bandFor, pairWeight, pickPair,
 }
