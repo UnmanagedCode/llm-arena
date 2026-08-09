@@ -15,6 +15,15 @@ test('a submit carrying a seed is refused with a clear message', async () => {
   assert.match(message, /seed/i)
 })
 
+// A falsy-but-present seed (0, null, '') must still be refused — a
+// `if (args?.seed)` truthiness check would wrongly let these through.
+test('a falsy seed value is still refused, not treated as absent', async () => {
+  const { rejectSubmitSeed } = await load()
+  for (const seed of [0, null, '']) {
+    assert.notEqual(rejectSubmitSeed({ seed }), null, `seed: ${JSON.stringify(seed)}`)
+  }
+})
+
 test('a submit without a seed still works', async () => {
   const { rejectSubmitSeed } = await load()
   assert.equal(rejectSubmitSeed({}), null)
