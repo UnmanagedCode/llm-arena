@@ -16,7 +16,7 @@ env var.
 | `edit` | Exact string replace (`old_string`, `new_string`, `replace_all?`). |
 | `compile` | `dotnet build -c Release` the solution; returns C# diagnostics on failure. |
 | `test` | Play a headless game of the compiled solution vs an opponent. Returns scores, winner, line counts of the captured stream files (not inlined), and remaining test calls. Params: `opponent?`, `seed?`. Budget-limited. |
-| `submit` | Like `test` but with no opponent choice (always the default opponent) and a separate, smaller budget — for scored attempts. Returns the same info plus remaining submissions. Params: `seed?`. Budget-limited. |
+| `submit` | Like `test` but with no opponent choice (always the default opponent) and a separate, smaller budget — for scored attempts. Returns the same info plus remaining submissions. No params — a `seed` is refused (only `test` may pin one). Budget-limited. |
 | `bash` | Run a bash command in a **Landlock + seccomp sandbox**: no network. Per call, a fresh tmp working directory is created, current project files are copied in by short name, and the command runs there as cwd (writable scratch). `solution.cs` is write-through (edits persist); stream files are read-only snapshots (edits discarded). Writes outside the workdir are denied. May spawn `python3`/`node`/`grep`/etc. Params: `command` (required), `timeout?` (ms). Returns stdout/stderr/exit code/timed-out flag. Only advertised if the startup self-test passes. |
 
 ### Replays

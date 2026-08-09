@@ -59,6 +59,16 @@ with no new env var or run-name plumbing added to `server.js`. If a future chang
 to write somewhere run-scoped that isn't already archived, it will need a new mechanism (e.g. an env
 var analogous to `ARENA_CHALLENGE_DIR`) since none exists today.
 
+## MCP tool `inputSchema` is advisory only — the SDK never enforces it server-side
+
+`mcp/server.js`'s `CallToolRequestSchema` handler (`mcp/server.js:828`) takes `req.params.arguments`
+and passes it straight into each tool's handler function unchecked; the MCP SDK validates only the
+outer envelope (`{name, arguments?}`), not `arguments` against that tool's own `inputSchema`. So a
+schema's `properties`/`enum`/missing `additionalProperties: false` is documentation for the client,
+not a guarantee — nothing rejects an extra or wrong-typed property before the handler sees it. Any
+real argument constraint (e.g. `submit` refusing a `seed`, see `mcp/tool-args.mjs`) has to be
+hand-rolled inside the handler itself, checked before anything else in that handler runs.
+
 ## Run-state budget counters are gitignored but physically present
 
 `mcp/.counters.json` (`{"test": N, "submit": N}`) and each `harness/runs/<tag>/.counters.json`

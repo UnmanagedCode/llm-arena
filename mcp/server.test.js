@@ -50,7 +50,7 @@ test('test and submit snapshot solution.cs alongside their replay', { skip: !RUN
   assert.ok(existsSync(testCs), `${testCs} should exist`)
   assert.equal(readFileSync(testCs, 'utf8'), solutionAtCallTime)
 
-  const submitRes = await client.callTool({ name: 'submit', arguments: { seed: 1 } })
+  const submitRes = await client.callTool({ name: 'submit', arguments: {} })
   assert.equal(submitRes.isError, undefined)
   const submitJson = join(REPLAYS_DIR, 'submit-001.json')
   const submitCs = join(REPLAYS_DIR, 'submit-001.cs')

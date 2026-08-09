@@ -28,6 +28,7 @@ import {
   resolveOpponent as resolveOpponentIn,
   unresolvedReason,
 } from './opponents/resolve.mjs'
+import { rejectSubmitSeed } from './tool-args.mjs'
 import { fileURLToPath } from 'url'
 import { dirname, join, resolve } from 'path'
 import { tmpdir } from 'os'
@@ -498,7 +499,9 @@ async function toolTest({ opponent, seed } = {}) {
 
 // `submit` is `test` without opponent choice: it always plays the configured
 // submitOpponent, and draws from its own (typically smaller) budget.
-async function toolSubmit({ seed } = {}) {
+async function toolSubmit(args = {}) {
+  const rejection = rejectSubmitSeed(args)
+  if (rejection) return errText(rejection)
   const cfg = loadOpponentConfig()
   const opp = resolveOpponent(cfg.submitOpponent, cfg)
   if (!opp)
@@ -506,7 +509,7 @@ async function toolSubmit({ seed } = {}) {
       unresolvedReason(cfg.submitOpponent, cfg) ??
       `submit opponent "${cfg.submitOpponent}" is not defined in opponents.json (or "self"). (Configure submitOpponent.)`
     )
-  return runWithBudget('submit', SUBMIT_LIMIT, { opp, seed })
+  return runWithBudget('submit', SUBMIT_LIMIT, { opp })
 }
 
 // ---------------------------------------------------------------------------
@@ -802,12 +805,10 @@ const TOOLS = [
   },
   {
     name: 'submit',
-    description: `Like test, but always plays the configured submit opponent ("${startupCfg.submitOpponent ?? '(none configured)'}", set via submitOpponent in opponents.json) and draws from a separate, smaller submission budget. Use this for your scored attempts. Returns scores, winner, the captured stream files, and the number of submissions remaining. Optional integer seed. Limited to ${SUBMIT_LIMIT > 0 ? SUBMIT_LIMIT : 'unlimited'} submission(s) (ARENA_SUBMIT_LIMIT).`,
+    description: `Like test, but always plays the configured submit opponent ("${startupCfg.submitOpponent ?? '(none configured)'}", set via submitOpponent in opponents.json) and draws from a separate, smaller submission budget. Use this for your scored attempts. Does not accept a seed — the scored round must not be chosen by the agent; use test to pin a seed for reproducibility. Returns scores, winner, the captured stream files, and the number of submissions remaining. Limited to ${SUBMIT_LIMIT > 0 ? SUBMIT_LIMIT : 'unlimited'} submission(s) (ARENA_SUBMIT_LIMIT).`,
     inputSchema: {
       type: 'object',
-      properties: {
-        seed: { type: 'number', description: 'optional seed for a reproducible game' },
-      },
+      properties: {},
     },
   },
 ]
