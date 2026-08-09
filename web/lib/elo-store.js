@@ -19,6 +19,7 @@ const SCHEMA_VERSION = 2 // v2 added `pairAttempts`
 const MAX_HISTORY = 500 // matches kept in the log (newest last)
 
 let tmpSeq = 0
+let warnedFor = null // path whose v1 migration has already been announced (see migrateV1)
 
 function file() {
   return pathsFn().ELO_FILE
@@ -40,6 +41,11 @@ function isPlainObject(v) {
 // Before the first v2 save() replaces it, the v1 file is copied aside so a rollback
 // to an older build is not a dead end (that build's load() refuses v2 outright).
 // Best-effort by design: the backup is a convenience, never a reason a load fails.
+//
+// The warning is latched PER PATH, because migration is in-memory: nothing rewrites
+// the file until the arena plays a match and saves, and arena.status() re-loads on
+// every fetch while `db` is null — so an unlatched warning repeats this whole block
+// on every status poll. Keyed on the path so a different ARENA_ELO_FILE still warns.
 function migrateV1(data, p) {
   const backup = `${p}.v1.bak`
   let saved = null
@@ -49,11 +55,14 @@ function migrateV1(data, p) {
   } catch (e) {
     if (e.code === 'EEXIST') saved = backup
   }
-  console.warn(
-    `the arena store at ${p} is version 1; migrating it to version ${SCHEMA_VERSION} (pair-scheduling counts start empty and rebuild as it plays). `
-    + `ONCE SAVED, AN OLDER BUILD WILL REFUSE THIS FILE — it only understands version 1. `
-    + (saved ? `The version 1 file is kept at ${saved}.` : `Could not keep a version 1 copy beside it; back it up by hand if you may roll back.`),
-  )
+  if (warnedFor !== p) {
+    warnedFor = p
+    console.warn(
+      `the arena store at ${p} is version 1; migrating it to version ${SCHEMA_VERSION} (pair-scheduling counts start empty and rebuild as it plays). `
+      + `ONCE SAVED, AN OLDER BUILD WILL REFUSE THIS FILE — it only understands version 1. `
+      + (saved ? `The version 1 file is kept at ${saved}.` : `Could not keep a version 1 copy beside it; back it up by hand if you may roll back.`),
+    )
+  }
   return { ...data, version: SCHEMA_VERSION, pairAttempts: {} }
 }
 

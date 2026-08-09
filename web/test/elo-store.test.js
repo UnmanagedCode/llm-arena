@@ -139,6 +139,37 @@ test('migrating keeps the version 1 file aside, and never clobbers an existing b
   assert.equal(fs.readFileSync(backup, 'utf8'), body, 'the original backup is never overwritten')
 })
 
+test('the migration warning is announced once per store, not once per load', () => {
+  const first = storeEnv(tmp())
+  fs.mkdirSync(path.dirname(first), { recursive: true })
+  const v1 = JSON.stringify({ version: 1, competitors: {}, matches: [] })
+  fs.writeFileSync(first, v1)
+
+  const warnings = []
+  const real = console.warn
+  console.warn = (...args) => warnings.push(args.join(' '))
+  try {
+    // Migration is in-memory, so nothing rewrites the file until a save. status()
+    // re-loads on every fetch while the arena has no store in hand — an unlatched
+    // warning would reprint the whole rollback block on every poll.
+    store().load()
+    store().load()
+    store().load()
+    assert.equal(warnings.length, 1, `three loads of one v1 store must warn once, got ${warnings.length}`)
+    assert.match(warnings[0], /AN OLDER BUILD WILL REFUSE THIS FILE/)
+
+    // A different store still gets its own warning: the latch is per path.
+    const second = storeEnv(tmp())
+    fs.mkdirSync(path.dirname(second), { recursive: true })
+    fs.writeFileSync(second, v1)
+    store().load()
+    assert.equal(warnings.length, 2, 'a different ARENA_ELO_FILE must still be announced')
+    assert.match(warnings[1], new RegExp(second.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')))
+  } finally {
+    console.warn = real
+  }
+})
+
 test('a migrated store is written back as version 2 and carries its pair attempts', () => {
   const file = storeEnv(tmp())
   fs.mkdirSync(path.dirname(file), { recursive: true })
