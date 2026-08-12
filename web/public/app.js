@@ -325,6 +325,10 @@ function clearDetail(tag) {
   $('#detail-msg').className = 'msg'
   $('#resume-budget').value = ''
   $('#resume-tag').value = ''
+  // Scrub only the secret (as the start form does after a submit); the window and
+  // base url stay sticky across detail views.
+  $('#resume-openrouter-key').value = ''
+  $('#resume-or-fields').style.display = 'none'
   $('#replay-frame').hidden = true
   $('#replay-frame').removeAttribute('src')
   $('#replay-hint').hidden = false
@@ -346,6 +350,9 @@ async function showDetail(tag) {
   $('#detail-msg').textContent = ''
   // Prefill the resume cap with what this run ran under (blank → server inherits it).
   $('#resume-budget').value = d.max_budget != null ? d.max_budget : ''
+  // An openrouter resume needs its credentials re-supplied (they are launch-time
+  // secrets, never archived), so ask for them exactly when the source run used it.
+  $('#resume-or-fields').style.display = (d.backend === 'openrouter') ? '' : 'none'
   // replays
   $('#detail-replays').innerHTML = d.replays.length
     ? d.replays.map((f) => `<li data-file="${esc(f)}"><span>${esc(f)}</span><button class="link">view ▶</button></li>`).join('')
@@ -421,8 +428,17 @@ $('#resume-run').addEventListener('click', async () => {
   const body = {}
   if ($('#resume-budget').value !== '') body.maxBudget = $('#resume-budget').value
   if ($('#resume-tag').value.trim() !== '') body.tag = $('#resume-tag').value.trim()
+  // Gate on the row being shown, not on a non-empty key: a blank key must reach the
+  // server so its "api key is required" 400 surfaces here, rather than the resume
+  // silently launching as claude.
+  if ($('#resume-or-fields').style.display !== 'none') {
+    body.openrouterApiKey = $('#resume-openrouter-key').value
+    body.openrouterAutoCompact = $('#resume-openrouter-compact').value
+    body.openrouterBaseUrl = $('#resume-openrouter-base').value
+  }
   try {
     const r = await api(`/api/runs/${encodeURIComponent(detailTag)}/resume`, { method: 'POST', body })
+    $('#resume-openrouter-key').value = ''
     msg.textContent = `Resuming ${detailTag} as ${r.tag}…`; msg.className = 'msg ok'
     showTab('live'); selectRun(r.tag)
   } catch (e) { msg.textContent = e.message; msg.className = 'msg err' }

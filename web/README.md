@@ -32,7 +32,9 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
 - **History** — every archived run from `harness/runs/*/meta.json`. Detail view: full meta,
   rendered transcript, **Latest solution.cs** (the live work-copy source or archived final source),
   replays, and **Resume into a new run** (new `MAX_BUDGET` + optional new tag; the run you resume is
-  never modified) **/ Promote / Delete**. A launched replay shows its paired
+  never modified) **/ Promote / Delete**. Resuming a run whose backend was `openrouter` also shows
+  the same three credential fields as Start (**API key**, cleared after a successful resume;
+  **Auto-compact (tokens)**; **Base URL**) — they are never archived, so they must be given again. A launched replay shows its paired
   `replays/<attempt>.cs` snapshot directly below the viewer; an absent sidecar is explicit and
   never replaced with Latest solution.cs.
 - **Match** — play two bots **head-to-head** in one real game. Each side is picked independently:
