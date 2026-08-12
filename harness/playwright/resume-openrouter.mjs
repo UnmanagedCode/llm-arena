@@ -78,8 +78,10 @@ await withPage(async (page) => {
   assert.equal(await page.inputValue('#resume-openrouter-key'), '')
   await page.screenshot({ path: shotFields, fullPage: true })
 
-  // Abandoning a detail view scrubs the typed key: leaving without submitting must
-  // not leave the secret in the DOM for the next run's detail view.
+  // REOPENING a detail view scrubs a previously typed key: the scrub is clearDetail()
+  // on the next showDetail(), NOT anything that happens on leave. Leaving the panel
+  // clears nothing — the key stays in the live DOM until a detail view is opened
+  // again, which is the (waived) gap this assertion does not close.
   await page.fill('#resume-openrouter-key', 'sk-or-abandoned')
   await page.click('#back-to-history')
   await openDetail(page, 'kimi')

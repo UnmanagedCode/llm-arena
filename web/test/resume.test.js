@@ -194,7 +194,9 @@ test('resume never echoes the openrouter key on the run record', async () => {
 
   // The STORED record too, not just the projection pub() built from it: getRecord()
   // hands the record itself out, and every future projection is derived from it.
-  // `child` is dropped only because a ChildProcess is not serializable.
+  // `child` is dropped deliberately: a live handle *does* serialize (spawnargs and
+  // friends), but not stably across its states. The cost is that this assertion is
+  // narrowed by exactly that one field — a key hung off `rec.child` would escape it.
   const { child, ...stored } = require('../lib/runs').getRecord('kimi-r2')
   assert.equal(JSON.stringify(stored).includes(OR_KEY), false, 'the stored run record must not carry the key')
 
