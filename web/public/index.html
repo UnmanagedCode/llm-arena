@@ -142,6 +142,19 @@
                 <input id="resume-tag" placeholder="auto (&lt;tag&gt;-r2)" pattern="[A-Za-z0-9._-]+" />
               </label>
             </div>
+            <!-- openrouter credentials for a resume: never archived, so the source
+                 run can't supply them — shown only when it ran on openrouter. -->
+            <div class="row" id="resume-or-fields" style="display:none">
+              <label>API key
+                <input id="resume-openrouter-key" type="password" autocomplete="off" />
+              </label>
+              <label>Auto-compact (tokens)
+                <input id="resume-openrouter-compact" type="number" min="1" placeholder="1000000" />
+              </label>
+              <label>Base URL
+                <input id="resume-openrouter-base" type="text" value="https://openrouter.ai/api" />
+              </label>
+            </div>
             <div class="row">
               <button id="resume-run">Resume into a new run</button>
               <button id="promote-run">Promote to working tree</button>

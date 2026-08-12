@@ -13,8 +13,10 @@ User-facing capabilities. Two surfaces develop the SnakeBot: the **arena MCP too
 The complete day-to-day control surface — no shell/Makefile needed for normal use.
 Start it with `make web` (default http://localhost:8930). Tabs:
 
-- **Start a run** — backend `claude`/`ollama`; model (curated editable combobox for claude;
-  live ollama tags); `tag`; `MAX_BUDGET`, `ARENA_TEST_LIMIT`, `ARENA_SUBMIT_LIMIT`.
+- **Start a run** — backend `claude`/`ollama`/`openrouter`; model (curated editable combobox for
+  claude — shared by `openrouter`, which routes Anthropic-shaped models; live ollama tags); `tag`;
+  `MAX_BUDGET`, `ARENA_TEST_LIMIT`, `ARENA_SUBMIT_LIMIT`. `openrouter` also asks for **API key**
+  (cleared from the form after submit), **Auto-compact (tokens)** and **Base URL**.
   Multiple runs run concurrently, each in an isolated copy of `mcp/`.
 - **Live monitor** — per-run live transcript (assistant text, tool calls, tool results,
   extracted game scores) streamed as the run progresses; **Cancel** stops a run cleanly.
@@ -31,7 +33,10 @@ Start it with `make web` (default http://localhost:8930). Tabs:
   fresh isolated copy under a **new tag**, leaving the run you resumed untouched; takes a new
   `MAX_BUDGET`, prefilled with the source run's cap, and an optional new tag that defaults to
   `<tag>-r2`/`-r3`/… — a tag already in use is rejected). The resumed run appears as its own
-  History entry, whose meta shows `resumed_from` and the `max_budget` it ran under.
+  History entry, whose meta shows `resumed_from` and the `max_budget` it ran under. Resuming a run
+  whose backend was **openrouter** also re-prompts for its **API key**, **Auto-compact (tokens)**
+  and **Base URL** — those are launch-time secrets that are never archived, so they cannot be
+  inherited from the run being resumed; a blank key is refused rather than launched as claude.
   **Promote** (restore the archive into the shared `mcp/` working tree),
   **Delete** (with confirmation). Working-tree **Reset** lives on Build/Status.
 - **Match** — play two bots **head-to-head** in one real game. Each side independently picks

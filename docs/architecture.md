@@ -18,6 +18,10 @@ Lifecycle:
    `ARENA_SUBMIT_LIMIT` and `ARENA_CHALLENGE_DIR` (the shared, read-only, pre-built engine).
    `server.js` resolves all mutable paths relative to itself, so the copy is fully isolated.
 4. Launch the backend argv (claude, or `ollama launch claude …`), transcript → `LOG`.
+   For `BACKEND=openrouter` the argv is the plain claude binary and the routing is **env
+   injection** instead: `OPENROUTER_{API_KEY,AUTO_COMPACT_WINDOW,BASE_URL}` → the Anthropic-skin
+   vars (`ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY=""`, `ANTHROPIC_BASE_URL`,
+   `CLAUDE_CODE_AUTO_COMPACT_WINDOW`), see [.wiki/harness-adapter.md](../.wiki/harness-adapter.md).
    Exports `ARENA_WORKDIR=<copy>` (real claude ignores it; the test fake uses it).
 5. On exit **or** SIGTERM (a trap), archive to `runs/<tag>/`: `solution.cs`, `replays/`,
    `.counters.json`, `transcript.jsonl`, `transcript.md` (via `render-transcript.js`),
@@ -38,6 +42,13 @@ The resumed run's `meta.json` records `resumed_from: <source tag>`; every run re
 `max_budget` (the `MAX_BUDGET` cap it launched with, `null` when uncapped/unknown — older
 `meta.json` files are not backfilled). An omitted resume budget reuses the source run's
 `max_budget`, else `run-one.sh`'s default.
+
+An archive carries no credentials, by design (`buildMeta` in `harness/summarize.js` has no auth
+field), so what a resume *can* default from the source `meta.json` stops at model/backend/budget.
+An openrouter resume therefore re-supplies `openrouterApiKey`/`openrouterAutoCompact`/
+`openrouterBaseUrl` per request the way a fresh start does: `manage.resume` forwards them straight
+to `runs.start` (which ignores them unless the backend resolves to `openrouter`), and the web UI
+shows the credential row when the source run's `meta.backend` is `openrouter`.
 
 ## Web server (`web/`)
 
@@ -332,7 +343,11 @@ All web paths are overridable via env (see web/README.md) — the seam tests use
 
 `node --test`, CommonJS, per-test temp dirs (no shared globals), no network/spend.
 - Fake claude binary `web/testkit/fake-claude.js` emits canned stream-json and simulates
-  arena replays via `ARENA_WORKDIR`; injected through `CLAUDE`.
+  arena replays via `ARENA_WORKDIR`; injected through `CLAUDE`. With `FAKE_DUMP_ENV=1` it also
+  snapshots the Anthropic-skin env it was launched with as JSON at `FAKE_DUMP_PATH` — the seam
+  `openrouter.test.js` uses to prove run-one.sh exported the right vars for a fresh start *and* for
+  a resume (with its re-supplied key). Point `FAKE_DUMP_PATH` **outside** the work copy, which is
+  removed on archive, and at a distinct file per run when one test launches two.
 - Real `run-one.sh` is exercised against a minimal fake `mcp/` tree + fake claude; the lifecycle
   test asserts the archive contents and parsed meta.
 - Stubs: `RUN_ONE_CMD` (records resume argv/env), `MAKE` (records reset/promote/build argv),
@@ -373,8 +388,9 @@ All web paths are overridable via env (see web/README.md) — the seam tests use
   runs *every* `.js` under `test/` as a test file (`fake-claude.js` would hang on stdin).
 - Visual: `web/debug/snap.mjs` boots the server against seeded fixtures via code-playwright.
   Per-feature interaction checks live in `harness/playwright/*.mjs` (`node harness/playwright/<x>.mjs`),
-  each booting the server on its own temp fixture tree and verifying at desktop **and** narrow
-  widths: `match-version-selection.mjs`, `resume-new-run.mjs`, `opponents-roster.mjs`.
+  each booting the server on its own temp fixture tree: `match-version-selection.mjs` and
+  `opponents-roster.mjs` verify at desktop **and** narrow widths; `resume-new-run.mjs` and
+  `resume-openrouter.mjs` are desktop-only (1440×900).
 - **The build count is how "not recompiled" is proven.** `testkit/helpers.js`'s fake mcp Makefile
   appends one line per `make build-bot` to `$OPP_BUILD_LOG`, so `opponents-prepare.test.js` asserts
   an invocation **count** rather than inferring reuse from timing or log text.

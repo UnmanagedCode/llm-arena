@@ -12,7 +12,7 @@ afterEach(clearEnv)
 function stubEnv(root, runsDir) {
   const stubOut = path.join(root, 'env.txt')
   const stub = path.join(root, 'stub-run-one.sh')
-  fs.writeFileSync(stub, '#!/usr/bin/env bash\nenv | grep -E "^(TAG|MODEL|BACKEND|RESUME_SID|RESUME_SRC|MAX_BUDGET|RUNS_DIR)=" | sort > "$STUB_OUT"\n')
+  fs.writeFileSync(stub, '#!/usr/bin/env bash\nenv | grep -E "^(TAG|MODEL|BACKEND|RESUME_SID|RESUME_SRC|MAX_BUDGET|RUNS_DIR|OPENROUTER_API_KEY|OPENROUTER_AUTO_COMPACT_WINDOW|OPENROUTER_BASE_URL)=" | sort > "$STUB_OUT"\n')
   fs.chmodSync(stub, 0o755)
   delete process.env.MAX_BUDGET // the child inherits our env; assert on what resume sets
   Object.assign(process.env, {
@@ -142,6 +142,79 @@ test('an explicit tag that collides with a live run is rejected', () => {
   require('../lib/runs').register({ tag: 'busy' })
 
   assert.throws(() => require('../lib/manage').resume('r1', { tag: 'busy' }), /already exists/)
+})
+
+// An openrouter run's credentials are launch-time secrets that are never archived,
+// so resume must hand them to the launcher from the request — the backend/model it
+// can still default from the source meta.
+const OR_KEY = 'sk-or-resume-secret-xyz'
+
+function seedOpenrouter(runsDir, tag = 'kimi') {
+  return seedRun(runsDir, tag, { model: 'moonshotai/kimi-k3', backend: 'openrouter' }, { sessionId: 'sess-kimi' })
+}
+
+test('resume of an openrouter run forwards the credentials to the launcher', async () => {
+  const root = tmp()
+  const runsDir = path.join(root, 'runs')
+  seedOpenrouter(runsDir)
+  const stubOut = stubEnv(root, runsDir)
+
+  require('../lib/manage').resume('kimi', {
+    openrouterApiKey: OR_KEY,
+    openrouterAutoCompact: '1000000',
+    openrouterBaseUrl: 'https://openrouter.ai/api',
+  })
+  const env = await envOf(stubOut, 'kimi-r2')
+  assert.match(env, /^BACKEND=openrouter$/m) // defaulted from meta; the caller didn't restate it
+  assert.match(env, new RegExp(`^OPENROUTER_API_KEY=${OR_KEY}$`, 'm'))
+  assert.match(env, /^OPENROUTER_AUTO_COMPACT_WINDOW=1000000$/m)
+  assert.match(env, /^OPENROUTER_BASE_URL=https:\/\/openrouter\.ai\/api$/m)
+})
+
+test('resume of an openrouter run without credentials is still rejected', () => {
+  const root = tmp()
+  const runsDir = path.join(root, 'runs')
+  seedOpenrouter(runsDir)
+  stubEnv(root, runsDir)
+
+  // Widening the hand-off must not weaken validation, nor quietly launch as claude.
+  assert.throws(() => require('../lib/manage').resume('kimi'), /openrouter api key is required/)
+  assert.throws(() => require('../lib/manage').resume('kimi', { openrouterApiKey: OR_KEY }),
+    /auto-compact window is required/)
+})
+
+test('resume never echoes the openrouter key on the run record', async () => {
+  const root = tmp()
+  const runsDir = path.join(root, 'runs')
+  seedOpenrouter(runsDir)
+  const stubOut = stubEnv(root, runsDir)
+
+  const rec = require('../lib/manage').resume('kimi', { openrouterApiKey: OR_KEY, openrouterAutoCompact: '1000000' })
+  assert.equal(JSON.stringify(rec).includes(OR_KEY), false, 'the returned public projection must not carry the key')
+
+  // The STORED record too, not just the projection pub() built from it: getRecord()
+  // hands the record itself out, and every future projection is derived from it.
+  // `child` is dropped deliberately: a live handle *does* serialize (spawnargs and
+  // friends), but not stably across its states. The cost is that this assertion is
+  // narrowed by exactly that one field — a key hung off `rec.child` would escape it.
+  const { child, ...stored } = require('../lib/runs').getRecord('kimi-r2')
+  assert.equal(JSON.stringify(stored).includes(OR_KEY), false, 'the stored run record must not carry the key')
+
+  await envOf(stubOut, 'kimi-r2') // let the stub exit before the test ends
+})
+
+test('resuming a claude run passes no OPENROUTER_* env even when the fields are sent', async () => {
+  const root = tmp()
+  const runsDir = path.join(root, 'runs')
+  seedRun(runsDir, 'plain', { backend: 'claude' }, { sessionId: 'sess-plain' })
+  const stubOut = stubEnv(root, runsDir)
+
+  require('../lib/manage').resume('plain', {
+    openrouterApiKey: OR_KEY, openrouterAutoCompact: '1000000', openrouterBaseUrl: 'https://openrouter.ai/api',
+  })
+  const env = await envOf(stubOut, 'plain-r2')
+  assert.match(env, /^BACKEND=claude$/m)
+  assert.ok(!/^OPENROUTER_/m.test(env), `a claude resume must not export openrouter env, got:\n${env}`)
 })
 
 test('resume 422s when the archive has no session id', () => {

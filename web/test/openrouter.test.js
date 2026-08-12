@@ -70,3 +70,60 @@ test('openrouter start sets the right env on the child and never persists the ke
   assert.equal(meta.backend, 'openrouter')
   assert.equal(meta.model, 'claude-sonnet-5')
 })
+
+const API_KEY2 = 'sk-or-resumed-secret-abc'
+// Deliberately NOT run-one.sh's default (https://openrouter.ai/api): asserting the
+// default would pass even if the base-url forward were dropped.
+const BASE_URL2 = 'https://openrouter.test.invalid/skin'
+const ARCHIVED_FILES = ['meta.json', 'meta.txt', 'transcript.md', 'transcript.jsonl', '.backend']
+
+test('resume of an openrouter run reaches the child with the re-supplied credentials', async () => {
+  const root = tmp()
+  // Dump paths live OUTSIDE the work copy, which run-one.sh removes on archive.
+  const dump1 = path.join(root, 'env-start.json')
+  const dump2 = path.join(root, 'env-resume.json')
+  const { runsDir } = runEnv(root, { FAKE_DUMP_ENV: '1', FAKE_DUMP_PATH: dump1 })
+  const runs = require('../lib/runs')
+  runs.reset()
+
+  // A real archive to resume from: its meta records backend/model, and its
+  // .session-id makes it resumable — but it carries no credentials, by design.
+  runs.start({
+    tag: 'or-src', model: 'claude-sonnet-5', backend: 'openrouter',
+    openrouterApiKey: API_KEY, openrouterAutoCompact: '100000',
+    openrouterBaseUrl: 'https://openrouter.ai/api',
+  })
+  await waitFor(() => runs.get('or-src').status !== 'running')
+  assert.equal(runs.get('or-src').status, 'done')
+  assert.ok(fs.existsSync(path.join(runsDir, 'or-src', '.session-id')))
+
+  runEnv(root, { FAKE_DUMP_ENV: '1', FAKE_DUMP_PATH: dump2 })
+  const rec = require('../lib/manage').resume('or-src', {
+    openrouterApiKey: API_KEY2, openrouterAutoCompact: '100000',
+    openrouterBaseUrl: BASE_URL2,
+  })
+  assert.equal(rec.tag, 'or-src-r2')
+  await waitFor(() => runs.get('or-src-r2').status !== 'running')
+  assert.equal(runs.get('or-src-r2').status, 'done')
+
+  // The resumed child authenticated with the credentials handed to THIS request.
+  const snap = JSON.parse(fs.readFileSync(dump2, 'utf8'))
+  assert.equal(snap.ANTHROPIC_AUTH_TOKEN, API_KEY2)
+  assert.equal(snap.ANTHROPIC_API_KEY, '')
+  assert.equal(snap.ANTHROPIC_BASE_URL, BASE_URL2)
+  assert.equal(snap.CLAUDE_CODE_AUTO_COMPACT_WINDOW, '100000')
+
+  const dest = path.join(runsDir, 'or-src-r2')
+  const meta = JSON.parse(fs.readFileSync(path.join(dest, 'meta.json'), 'utf8'))
+  assert.equal(meta.resumed_from, 'or-src')
+  assert.equal(meta.backend, 'openrouter')
+  // Resume introduces no new on-disk secret leak — neither key lands in an artifact.
+  for (const file of ARCHIVED_FILES) {
+    const p = path.join(dest, file)
+    if (!fs.existsSync(p)) continue
+    const content = fs.readFileSync(p, 'utf8')
+    for (const key of [API_KEY, API_KEY2]) {
+      assert.equal(content.includes(key), false, `${file} must not contain an api key`)
+    }
+  }
+})

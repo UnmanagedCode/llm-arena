@@ -18,6 +18,8 @@ const runs = require('./runs')
 // to RUNS_DIR/<newTag>, so the run being resumed survives intact. Defaults
 // model/backend/maxBudget from the source meta; opts.tag names the new run
 // explicitly (rejected on collision), otherwise a free `-r<N>` suffix is derived.
+// The openrouter credentials cannot be defaulted that way — they are launch-time
+// secrets that are never archived — so they must come from opts on every resume.
 function resume(tag, opts = {}) {
   const meta = history.get(tag) // 404s if absent
   const sid = readSessionId(tag)
@@ -33,6 +35,11 @@ function resume(tag, opts = {}) {
     maxBudget,
     resumeSid: sid,
     resumeSrc: history.safeTag(tag),
+    // openrouter credentials are launch-time secrets and are never archived, so a
+    // resume must re-supply them from the request the way a fresh start does.
+    openrouterApiKey: opts.openrouterApiKey,
+    openrouterAutoCompact: opts.openrouterAutoCompact,
+    openrouterBaseUrl: opts.openrouterBaseUrl,
   })
 }
 

@@ -12,11 +12,21 @@ replay failed, `500` otherwise).
 ### Runs
 | Method + path | Body | Result |
 |---|---|---|
-| `POST /api/runs` | `{backend,model,tag,maxBudget?,testLimit?,submitLimit?}` | `201 {tag,status,...}` starts a run |
+| `POST /api/runs` | `{backend,model,tag,maxBudget?,testLimit?,submitLimit?,openrouterApiKey?,openrouterAutoCompact?,openrouterBaseUrl?}` | `201 {tag,status,...}` starts a run |
 | `GET /api/runs/active` | — | `[{tag,model,backend,status,...}]` |
 | `POST /api/runs/:tag/cancel` | — | `{tag,status:"cancelling"}` (kills the process group) |
-| `POST /api/runs/:tag/resume` | `{model?,backend?,maxBudget?,tag?}` | `201 {tag,resumedFrom,...}` resumes `:tag` into a **new** run (see below) |
+| `POST /api/runs/:tag/resume` | `{model?,backend?,maxBudget?,tag?,openrouterApiKey?,openrouterAutoCompact?,openrouterBaseUrl?}` | `201 {tag,resumedFrom,...}` resumes `:tag` into a **new** run (see below) |
 | `GET /api/runs/:tag/stream` | — | **SSE**; events below |
+
+**openrouter credentials** (`POST /api/runs` and `POST /api/runs/:tag/resume` alike) — required
+whenever the run's effective backend is `openrouter`, ignored otherwise. They are read from the
+request body only: there is no server env/config fallback, and they are never stored on the run
+record, echoed back, or archived (so a resume **cannot** inherit them from the source run — see
+[.wiki/harness-adapter.md](../.wiki/harness-adapter.md)).
+- `openrouterApiKey` — `400 openrouter api key is required` when empty/absent.
+- `openrouterAutoCompact` — raw tokens; `400 openrouter auto-compact window is required` when
+  empty/absent, `400 openrouter auto-compact window must be a positive integer` otherwise.
+- `openrouterBaseUrl` (optional) — omitted/empty → `run-one.sh`'s default `https://openrouter.ai/api`.
 
 `GET /api/runs/:tag/stream` SSE events:
 - `run` `{tag,model,backend,status}` — once on connect
@@ -32,7 +42,10 @@ is a separate archive under a separate tag:
   `-r<N>` (so `x` → `x-r2`, `x-r2` → `x-r3`).
 - `maxBudget` (body, optional) is the new USD cap. Omitted → the source run's `meta.max_budget`;
   absent there (older runs) → `run-one.sh`'s default.
-- `model`/`backend` default from the source run's `meta.json`.
+- `model`/`backend` default from the source run's `meta.json`. The openrouter credentials above do
+  **not**: a resume of an openrouter run must re-supply `openrouterApiKey` and
+  `openrouterAutoCompact` (`openrouterBaseUrl` stays optional, as on a fresh start), or it 400s
+  before anything spawns.
 - `422` when the source archive has no `.session-id`; `404` when there is no such archived run.
 - The response record carries `resumedFrom: ":tag"`; the new run's `meta.json` records
   `resumed_from` and `max_budget`.

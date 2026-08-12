@@ -32,6 +32,18 @@ over and `web/lib/runs.js` spawns; see [web-server.md](web-server.md)):
   echoed by the API, or written to the archived `meta.json`/transcript (the `buildMeta` contract in
   `harness/summarize.js` has no auth field, by design).
 
+> **Gotcha — an openrouter resume cannot inherit its credentials.** Because the key is a launch-time
+> secret that is never archived, resuming an openrouter run needs the key and the auto-compact
+> window handed to it *per request* (base url optional, as on a fresh start): `manage.js`'s
+> `resume()` forwards
+> `openrouterApiKey`/`openrouterAutoCompact`/`openrouterBaseUrl` to `runs.start`, and the History
+> detail view shows a credential row when the source run's `meta.backend` is `openrouter`. `meta.json`
+> records `backend` and `model` (so those *are* defaulted from the source), but neither the
+> auto-compact window nor the base url — they are launch env, not archive state. Forgetting the
+> forward is silent until launch: `runs.start` throws `400 openrouter api key is required` before
+> anything spawns — which is how *resuming* an openrouter run was broken until 2026-08 while fresh
+> openrouter starts worked fine.
+
 `make print-cmd BACKEND=<b> MODEL=<m>` prints the exact argv for either backend **without** the
 binary installed and without spending — the offline verification path. Only an *actual* ollama run
 requires the `ollama` binary (checked in the `run`/`resume`/parallel recipes, not in `print-cmd`).
