@@ -1,5 +1,5 @@
 {
-  "baselineCommand": "node --test web/test/*.test.js",
+  "baselineCommand": "node --test harness/*.test.js web/test/*.test.js",
   "testCommand": "node --test {tests}",
   "runner": "node-test",
   "isolation": "in-place",
