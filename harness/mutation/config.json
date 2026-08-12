@@ -1,0 +1,9 @@
+{
+  "baselineCommand": "node --test web/test/*.test.js",
+  "testCommand": "node --test {tests}",
+  "runner": "node-test",
+  "isolation": "in-place",
+  "jobs": 1,
+  "baseBranch": "main",
+  "timeoutMs": 300000
+}
