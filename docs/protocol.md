@@ -43,7 +43,9 @@ is a separate archive under a separate tag:
 - `maxBudget` (body, optional) is the new USD cap. Omitted → the source run's `meta.max_budget`;
   absent there (older runs) → `run-one.sh`'s default.
 - `model`/`backend` default from the source run's `meta.json`. The openrouter credentials above do
-  **not**: a resume of an openrouter run must re-supply all three, or it 400s before anything spawns.
+  **not**: a resume of an openrouter run must re-supply `openrouterApiKey` and
+  `openrouterAutoCompact` (`openrouterBaseUrl` stays optional, as on a fresh start), or it 400s
+  before anything spawns.
 - `422` when the source archive has no `.session-id`; `404` when there is no such archived run.
 - The response record carries `resumedFrom: ":tag"`; the new run's `meta.json` records
   `resumed_from` and `max_budget`.

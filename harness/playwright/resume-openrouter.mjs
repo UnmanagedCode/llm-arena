@@ -78,6 +78,13 @@ await withPage(async (page) => {
   assert.equal(await page.inputValue('#resume-openrouter-key'), '')
   await page.screenshot({ path: shotFields, fullPage: true })
 
+  // Abandoning a detail view scrubs the typed key: leaving without submitting must
+  // not leave the secret in the DOM for the next run's detail view.
+  await page.fill('#resume-openrouter-key', 'sk-or-abandoned')
+  await page.click('#back-to-history')
+  await openDetail(page, 'kimi')
+  assert.equal(await page.inputValue('#resume-openrouter-key'), '', 'an abandoned key must be cleared')
+
   // A blank key is refused by the server — nothing is launched.
   await page.click('#resume-run')
   await page.waitForFunction(() => /api key is required/.test(document.querySelector('#detail-msg')?.textContent || ''))

@@ -34,9 +34,10 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   replays, and **Resume into a new run** (new `MAX_BUDGET` + optional new tag; the run you resume is
   never modified) **/ Promote / Delete**. Resuming a run whose backend was `openrouter` also shows
   the same three credential fields as Start (**API key**, cleared after a successful resume;
-  **Auto-compact (tokens)**; **Base URL**) — they are never archived, so they must be given again. A launched replay shows its paired
-  `replays/<attempt>.cs` snapshot directly below the viewer; an absent sidecar is explicit and
-  never replaced with Latest solution.cs.
+  **Auto-compact (tokens)**; **Base URL**) — they are never archived, so the key and window must
+  be given again (base URL still optional).
+  A launched replay shows its paired `replays/<attempt>.cs` snapshot directly below the viewer;
+  an absent sidecar is explicit and never replaced with Latest solution.cs.
 - **Match** — play two bots **head-to-head** in one real game. Each side is picked independently:
   any run with a `solution.cs` (archived, or still running — resolved from its work copy), the
   pristine `baseline`, or `boss` — whichever opponent the Opponents tab designates. Optional

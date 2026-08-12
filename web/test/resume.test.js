@@ -190,7 +190,14 @@ test('resume never echoes the openrouter key on the run record', async () => {
   const stubOut = stubEnv(root, runsDir)
 
   const rec = require('../lib/manage').resume('kimi', { openrouterApiKey: OR_KEY, openrouterAutoCompact: '1000000' })
-  assert.equal(JSON.stringify(rec).includes(OR_KEY), false)
+  assert.equal(JSON.stringify(rec).includes(OR_KEY), false, 'the returned public projection must not carry the key')
+
+  // The STORED record too, not just the projection pub() built from it: getRecord()
+  // hands the record itself out, and every future projection is derived from it.
+  // `child` is dropped only because a ChildProcess is not serializable.
+  const { child, ...stored } = require('../lib/runs').getRecord('kimi-r2')
+  assert.equal(JSON.stringify(stored).includes(OR_KEY), false, 'the stored run record must not carry the key')
+
   await envOf(stubOut, 'kimi-r2') // let the stub exit before the test ends
 })
 

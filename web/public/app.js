@@ -428,9 +428,10 @@ $('#resume-run').addEventListener('click', async () => {
   const body = {}
   if ($('#resume-budget').value !== '') body.maxBudget = $('#resume-budget').value
   if ($('#resume-tag').value.trim() !== '') body.tag = $('#resume-tag').value.trim()
-  // Gate on the row being shown, not on a non-empty key: a blank key must reach the
-  // server so its "api key is required" 400 surfaces here, rather than the resume
-  // silently launching as claude.
+  // Gate on the row being shown, not on a non-empty key, so a blank key still POSTs
+  // and the server's "api key is required" 400 surfaces here — a key-presence gate
+  // would instead send nothing and report the same 400 with no field to blame.
+  // (The backend itself comes from the source run's meta, never from field presence.)
   if ($('#resume-or-fields').style.display !== 'none') {
     body.openrouterApiKey = $('#resume-openrouter-key').value
     body.openrouterAutoCompact = $('#resume-openrouter-compact').value

@@ -388,9 +388,9 @@ All web paths are overridable via env (see web/README.md) — the seam tests use
   runs *every* `.js` under `test/` as a test file (`fake-claude.js` would hang on stdin).
 - Visual: `web/debug/snap.mjs` boots the server against seeded fixtures via code-playwright.
   Per-feature interaction checks live in `harness/playwright/*.mjs` (`node harness/playwright/<x>.mjs`),
-  each booting the server on its own temp fixture tree and verifying at desktop **and** narrow
-  widths: `match-version-selection.mjs`, `resume-new-run.mjs`, `resume-openrouter.mjs`,
-  `opponents-roster.mjs`.
+  each booting the server on its own temp fixture tree: `match-version-selection.mjs` and
+  `opponents-roster.mjs` verify at desktop **and** narrow widths; `resume-new-run.mjs` and
+  `resume-openrouter.mjs` are desktop-only (1440×900).
 - **The build count is how "not recompiled" is proven.** `testkit/helpers.js`'s fake mcp Makefile
   appends one line per `make build-bot` to `$OPP_BUILD_LOG`, so `opponents-prepare.test.js` asserts
   an invocation **count** rather than inferring reuse from timing or log text.

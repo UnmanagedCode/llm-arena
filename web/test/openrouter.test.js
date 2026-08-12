@@ -72,6 +72,9 @@ test('openrouter start sets the right env on the child and never persists the ke
 })
 
 const API_KEY2 = 'sk-or-resumed-secret-abc'
+// Deliberately NOT run-one.sh's default (https://openrouter.ai/api): asserting the
+// default would pass even if the base-url forward were dropped.
+const BASE_URL2 = 'https://openrouter.test.invalid/skin'
 const ARCHIVED_FILES = ['meta.json', 'meta.txt', 'transcript.md', 'transcript.jsonl', '.backend']
 
 test('resume of an openrouter run reaches the child with the re-supplied credentials', async () => {
@@ -97,7 +100,7 @@ test('resume of an openrouter run reaches the child with the re-supplied credent
   runEnv(root, { FAKE_DUMP_ENV: '1', FAKE_DUMP_PATH: dump2 })
   const rec = require('../lib/manage').resume('or-src', {
     openrouterApiKey: API_KEY2, openrouterAutoCompact: '100000',
-    openrouterBaseUrl: 'https://openrouter.ai/api',
+    openrouterBaseUrl: BASE_URL2,
   })
   assert.equal(rec.tag, 'or-src-r2')
   await waitFor(() => runs.get('or-src-r2').status !== 'running')
@@ -107,7 +110,7 @@ test('resume of an openrouter run reaches the child with the re-supplied credent
   const snap = JSON.parse(fs.readFileSync(dump2, 'utf8'))
   assert.equal(snap.ANTHROPIC_AUTH_TOKEN, API_KEY2)
   assert.equal(snap.ANTHROPIC_API_KEY, '')
-  assert.equal(snap.ANTHROPIC_BASE_URL, 'https://openrouter.ai/api')
+  assert.equal(snap.ANTHROPIC_BASE_URL, BASE_URL2)
   assert.equal(snap.CLAUDE_CODE_AUTO_COMPACT_WINDOW, '100000')
 
   const dest = path.join(runsDir, 'or-src-r2')
