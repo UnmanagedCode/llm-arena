@@ -32,6 +32,8 @@ test('writeMeta writes meta.json (matching the returned object) and meta.txt', (
   assert.equal(onDisk.model, 'qwen3')            // option wins over transcript
   assert.equal(onDisk.started, '2026-01-01T00:00:00Z') // 60s before finished
   assert.deepEqual(onDisk.counters, { test: 4, submit: 1, bash: 0 })
+  assert.equal(onDisk.tokens_in, null) // fixture transcript has no message.usage
+  assert.equal(onDisk.tokens_out, null)
   assert.ok(fs.existsSync(path.join(dir, 'meta.txt')))
 })
 

@@ -159,3 +159,15 @@ throw a "not inside a tmp() dir" refusal that's actually about ordering, not con
 `HARNESS_DIR` itself stays a read-only pointer at the real harness on purpose (so
 `run-one.sh`/`write-meta.js`/`render-transcript.js` are exercised for real) — that one path is
 deliberately exempt from all of the above, everything else a test writes through is not.
+
+## `meta.tokens_in` is the cache-aware sum, not `message.usage.input_tokens`
+
+A run's total input tokens (`harness/runs/<tag>/meta.json` `tokens_in`) is summed in
+`harness/summarize.js:addUsage` across every assistant record as
+`input_tokens + cache_creation_input_tokens + cache_read_input_tokens` — per Anthropic
+prompt-caching, `input_tokens` alone is only the uncached remainder, and these harness runs cache
+heavily (stable system prompt + tools), so reading it alone would undercount. `tokens_out` is the
+plain `output_tokens` sum. Archives predating the field carry no keys at all; `summarize.js` writes
+`null` for a transcript with no `message.usage` and the History page renders `—` (never a
+fabricated number). The total is never derived from the `result` record either — it is not a
+request snapshot.

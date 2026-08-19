@@ -57,7 +57,7 @@ Transcript block shapes (from `harness/render-transcript.js`): `session-start`, 
 ### History
 | Method + path | Result |
 |---|---|
-| `GET /api/history` | active runs first (synthesized: `tag,model,backend,status:"running",active:true,startedAt,finished=startedAt,hasReplays`; no `result`/`num_turns`/`cost_usd`/`tests`/`submits`), then `[meta + {hasReplays}]` archived, newest `finished` first (empty dir + no active runs → `[]`) |
+| `GET /api/history` | active runs first (synthesized: `tag,model,backend,status:"running",active:true,startedAt,finished=startedAt,hasReplays`; no `result`/`num_turns`/`cost_usd`/`tests`/`submits`/`tokens_in`/`tokens_out`), then `[meta + {hasReplays}]` archived, newest `finished` first (empty dir + no active runs → `[]`) |
 | `GET /api/history/:tag` | for a live run: `{active:true,status:"running",replays[],hasSolution,hasTranscript:false}` (replays/solution from the work copy); else `meta + {replays[],hasSolution,hasTranscript}` |
 | `GET /api/history/:tag/transcript` | `[<block>]` (archived only — 404 for a live run) |
 | `GET /api/history/:tag/solution` | `text/plain` solution.cs (work copy for a live run, archive otherwise) |

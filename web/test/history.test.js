@@ -161,3 +161,14 @@ test('rejects unsafe tags', () => {
   const history = require('../lib/history')
   assert.throws(() => history.get('../evil'), /invalid tag/)
 })
+
+test('list()/get() surface recorded token totals from meta', () => {
+  const root = tmp()
+  const runsDir = useRuns(root)
+  seedRun(runsDir, 'tok', { tokens_in: 1884, tokens_out: 432 })
+  const history = require('../lib/history')
+  assert.equal(history.list()[0].tokens_in, 1884)
+  assert.equal(history.list()[0].tokens_out, 432)
+  assert.equal(history.get('tok').tokens_in, 1884)
+  assert.equal(history.get('tok').tokens_out, 432)
+})

@@ -86,7 +86,7 @@ function synthesizeActiveRow(a) {
     tag: a.tag, model: a.model, backend: a.backend,
     status: 'running', active: true,
     startedAt: a.startedAt, finished: a.startedAt,
-    result: null, num_turns: null, cost_usd: null,
+    result: null, num_turns: null, cost_usd: null, tokens_in: null, tokens_out: null,
     tests: null, submits: null,
     hasReplays: listReplays(a.tag).length > 0,
   }
@@ -140,7 +140,7 @@ function get(tag) {
       tag: rec.tag, model: rec.model, backend: rec.backend,
       status: 'running', active: true,
       startedAt: rec.startedAt, finished: rec.startedAt,
-      result: null, num_turns: null, cost_usd: null,
+      result: null, num_turns: null, cost_usd: null, tokens_in: null, tokens_out: null,
       tests: null, submits: null,
       replays: listReplays(tag),
       hasSolution: fs.existsSync(path.join(w, 'solution', 'solution.cs')),
