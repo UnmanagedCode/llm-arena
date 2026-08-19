@@ -4,6 +4,8 @@
 const $ = (sel, root = document) => root.querySelector(sel)
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)]
 const esc = (s) => String(s ?? '').replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' }[c]))
+// Token count, k-suffixed above 999 ("12.3k"); null for an unknown/null/non-numeric value.
+const fmtK = (n) => (n != null && Number.isFinite(n) ? (n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n)) : null)
 
 async function api(path, opts = {}) {
   const res = await fetch(path, {
@@ -257,6 +259,12 @@ function renderBlock(b) {
 }
 
 // ---- history ----
+// One combined tokens cell: "12.3k in / 432 out", or "—" when the run recorded
+// no token usage (legacy archive / active run) — never a synthesized number.
+const tokensCell = (r) => {
+  if (r.tokens_in == null && r.tokens_out == null) return '—'
+  return `${fmtK(r.tokens_in) ?? '—'} in / ${fmtK(r.tokens_out) ?? '—'} out`
+}
 async function loadHistory() {
   showHistoryList()
   const rows = await api('/api/history')
@@ -266,6 +274,7 @@ async function loadHistory() {
     <td>${esc(r.tag)}</td><td>${esc(r.backend)}</td><td>${esc(r.model)}</td>
     <td>${r.status === 'running' ? '<span class="badge running">running</span>' : esc(r.result ?? '—')}</td><td>${esc(r.num_turns ?? '—')}</td>
     <td>${r.cost_usd != null ? '$' + esc(r.cost_usd) : '—'}</td>
+    <td>${esc(tokensCell(r))}</td>
     <td>${r.status === 'running' ? '—' : esc(r.tests?.last ?? (r.tests?.count || 0))}</td>
     <td>${r.status === 'running' ? '—' : esc(r.submits?.last ?? (r.submits?.count || 0))}</td>
     <td>${r.status === 'running' ? '<span class="badge running">running</span>' : esc((r.finished || '').replace('T', ' ').replace('Z', ''))}</td></tr>`).join('')

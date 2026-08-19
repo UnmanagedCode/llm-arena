@@ -44,6 +44,8 @@ test('list() shows synthesized active run on top, archived below', () => {
   assert.equal(rows[0].status, 'running')
   assert.equal(rows[0].active, true)
   assert.equal(rows[0].hasReplays, true)
+  assert.equal(rows[0].tokens_in, null) // active rows have no meta.json yet → unknown
+  assert.equal(rows[0].tokens_out, null)
   assert.equal(rows[0].finished, rows[0].startedAt) // sort key mirrors start
   assert.equal(rows[1].tag, 'new') // then archived, newest finished first
   assert.equal(rows[2].tag, 'old')

@@ -20,6 +20,12 @@ function games(scores) {
   return { count: scores.length, scores, last: scores.length ? scores[scores.length - 1] : null }
 }
 
+// A number extracted from an anthropic usage block, or null when absent/junk (so
+// a corrupt record can never contribute NaN to the token totals).
+function finite(n) {
+  return Number.isFinite(n) ? n : null
+}
+
 // Parse a Claude stream-json transcript. Missing/unreadable file → all-null shape
 // (so callers can still emit a meta.json for a run with no transcript).
 function parseTranscript(transcriptPath) {
@@ -27,12 +33,27 @@ function parseTranscript(transcriptPath) {
   try {
     lines = fs.readFileSync(transcriptPath, 'utf8').split('\n').filter((x) => x.trim())
   } catch {
-    return { model: null, session_id: null, result: null, tools: {}, tests: emptyGames(), submits: emptyGames() }
+    return { model: null, session_id: null, result: null, tools: {}, tests: emptyGames(), submits: emptyGames(), tokens_in: null, tokens_out: null }
   }
 
   let model = null, sid = null, res = null
   const tools = {}
   const testScores = [], submitScores = []
+  let tokensIn = null, tokensOut = null
+  // Sum one request's message.usage into the run totals. `input_tokens` is only
+  // the UNCACHED remainder — the honest total input of a request is the sum of
+  // all three input-bearing fields (prompt caching) — and `output_tokens` is
+  // total output. Junk fields are skipped per-field, never NaN; no usage at all
+  // keeps both totals null (unknown), distinct from a genuinely-zero request.
+  const addUsage = (u) => {
+    if (!u || typeof u !== 'object') return
+    const inp = finite(u.input_tokens)
+    if (inp != null) {
+      tokensIn = (tokensIn || 0) + inp + (finite(u.cache_creation_input_tokens) || 0) + (finite(u.cache_read_input_tokens) || 0)
+    }
+    const out = finite(u.output_tokens)
+    if (out != null) tokensOut = (tokensOut || 0) + out
+  }
   for (const l of lines) {
     let m
     try { m = JSON.parse(l) } catch { continue }
@@ -40,9 +61,12 @@ function parseTranscript(transcriptPath) {
       if (m.model) model = m.model
       if (m.session_id) sid = m.session_id
     }
-    if (m.type === 'assistant') for (const b of m.message?.content || []) if (b.type === 'tool_use') {
-      const name = b.name.replace('mcp__arena__', '')
-      tools[name] = (tools[name] || 0) + 1
+    if (m.type === 'assistant') {
+      addUsage(m.message?.usage)
+      for (const b of m.message?.content || []) if (b.type === 'tool_use') {
+        const name = b.name.replace('mcp__arena__', '')
+        tools[name] = (tools[name] || 0) + 1
+      }
     }
     if (m.type === 'user') for (const b of m.message?.content || []) if (b.type === 'tool_result') {
       const t = typeof b.content === 'string' ? b.content : (b.content || []).map((x) => x.text || '').join('')
@@ -61,7 +85,7 @@ function parseTranscript(transcriptPath) {
     duration_s: res.duration_ms != null ? Math.round(res.duration_ms / 1000) : null,
   } : null
 
-  return { model, session_id: sid, result, tools, tests: games(testScores), submits: games(submitScores) }
+  return { model, session_id: sid, result, tools, tests: games(testScores), submits: games(submitScores), tokens_in: tokensIn, tokens_out: tokensOut }
 }
 
 function readCounters(countersPath) {
@@ -128,6 +152,8 @@ function buildMeta(opts = {}) {
     tools: t.tools,
     tests: t.tests,
     submits: t.submits,
+    tokens_in: t.tokens_in,
+    tokens_out: t.tokens_out,
     counters: readCounters(opts.countersPath),
     opponents: readOpponents(opts.opponentsPath),
     session_id: t.session_id,
@@ -168,6 +194,7 @@ function renderText(meta) {
   out.push(`tools: ${Object.entries(meta.tools).map(([k, v]) => `${k}:${v}`).join(' ')}`)
   if (meta.tests.count) out.push(`tests (${meta.tests.count}), last: ${meta.tests.last}`)
   if (meta.submits.count) out.push(`submits (${meta.submits.count}): ${meta.submits.scores.join('  ||  ')}`)
+  if (meta.tokens_in != null || meta.tokens_out != null) out.push(`tokens: ${meta.tokens_in ?? '?'} in / ${meta.tokens_out ?? '?'} out`)
   if (meta.counters) out.push(`counters: ${JSON.stringify(meta.counters)}`)
   if (meta.opponents) out.push(`opponents: ${renderOpponents(meta.opponents)}`)
   if (meta.max_budget != null) out.push(`max_budget: ${meta.max_budget}`)

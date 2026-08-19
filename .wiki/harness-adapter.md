@@ -67,6 +67,11 @@ them (see `harness/summarize.js:parseTranscript`):
 - `{type:"system", subtype:"init", model, session_id}` → run model + session id.
 - `{type:"assistant", message:{content:[{type:"tool_use", name}]}}` → per-tool call counts
   (`mcp__arena__` prefix stripped).
+- `{type:"assistant", message:{usage:{input_tokens, cache_creation_input_tokens, cache_read_input_tokens,
+  output_tokens}, …}}` → per-message token usage, summed across all assistant records into
+  `tokens_in`/`tokens_out`. `tokens_in` is the SUM of all three input-bearing fields (`input_tokens`
+  alone is only the uncached remainder — see the gotchas page) and `tokens_out` is `output_tokens`.
+  A record without `usage` contributes nothing; a transcript with no usage at all → null, never 0.
 - `{type:"user", message:{content:[{type:"tool_result", content}]}}` where the text contains
   `Game: Solution vs …` + a `Scores — …` line → a test/submit score; the `submit calls` substring
   routes it to submits, else tests. This text comes from the arena server, not the model
@@ -94,8 +99,13 @@ still uses `jsonl_to_md.py`); both render the same shapes.
 { tag, model, backend, started, finished, result, num_turns, cost_usd, duration_s,
   tools: {<tool>: <count>}, tests: {count, scores[], last}, submits: {count, scores[], last},
   counters: {test, submit, bash} | null, opponents: <roster> | null, session_id,
+  tokens_in: <int> | null, tokens_out: <int> | null,
   max_budget: <usd> | null, resumed_from: <tag> | null }
 ```
+
+`tokens_in`/`tokens_out` are per-run totals summed from per-message `message.usage` at archive time
+(`harness/summarize.js`); `tokens_in` is the cache-aware total input (see §2). Both are null on any
+run whose transcript has no `message.usage` — every archive predating this field — never 0 or ''.
 
 `opponents` is the roster the run was launched with —
 `{submit, test[], registry:[{name,kind,cmd,run,snapshot,fingerprint}]}` — from the launch-time

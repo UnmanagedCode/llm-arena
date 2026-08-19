@@ -21,8 +21,8 @@ Start it with `make web` (default http://localhost:8930). Tabs:
 - **Live monitor** — per-run live transcript (assistant text, tool calls, tool results,
   extracted game scores) streamed as the run progresses; **Cancel** stops a run cleanly.
 - **History** — every run: **actively-running runs appear on top** (a `running` badge, no
-  result/cost yet) followed by archived runs (`harness/runs/*/meta.json`): tag, backend, model,
-  result, turns, cost, test/submit scores, finished time. Detail: full meta, rendered transcript,
+  result/cost/tokens yet) followed by archived runs (`harness/runs/*/meta.json`): tag, backend, model,
+  result, turns, cost, tokens, test/submit scores, finished time. Detail: full meta, rendered transcript,
   **Latest solution.cs** (the in-progress work-copy source for a live run or final archived source),
   replay list, and each launched replay's sibling source snapshot directly below its viewer. The
   snapshot is the `replays/<attempt>.cs` captured for that replay and may differ from Latest
@@ -146,4 +146,6 @@ chosen bot/version selections, so it lives only in the running server's memory (
 it, reproducing the same game when a seed was given; without a seed a new random game is played).
 Matches consume no `test`/`submit` budget and never touch the shared `mcp/` working tree.
 
-Out of scope by decision: usage/credits tracking.
+Out of scope by decision: spend/credits accounting. (Per-run token totals are informational — they
+sum real `message.usage` from the archived transcript at meta-writing time and are shown in History;
+usage numbers are never synthesized.)

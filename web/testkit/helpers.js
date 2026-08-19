@@ -131,7 +131,7 @@ function seedRun(runsDir, tag, meta = {}, extras = {}) {
   assertManaged(runsDir, 'seedRun')
   const d = path.join(runsDir, tag)
   fs.mkdirSync(d, { recursive: true })
-  const full = { tag, model: 'opus', backend: 'claude', result: 'success', num_turns: 5, cost_usd: 0.5, finished: '2026-07-16T10:00:00Z', tools: {}, tests: { count: 1, scores: ['Solution: 3, boss: 1'], last: 'Solution: 3, boss: 1' }, submits: { count: 0, scores: [], last: null }, counters: null, session_id: 'sess-seed', ...meta }
+  const full = { tag, model: 'opus', backend: 'claude', result: 'success', num_turns: 5, cost_usd: 0.5, finished: '2026-07-16T10:00:00Z', tools: {}, tests: { count: 1, scores: ['Solution: 3, boss: 1'], last: 'Solution: 3, boss: 1' }, submits: { count: 0, scores: [], last: null }, counters: null, session_id: 'sess-seed', tokens_in: null, tokens_out: null, ...meta }
   fs.writeFileSync(path.join(d, 'meta.json'), JSON.stringify(full, null, 2))
   if (extras.solution !== undefined) fs.writeFileSync(path.join(d, 'solution.cs'), extras.solution)
   if (extras.transcript !== undefined) fs.writeFileSync(path.join(d, 'transcript.jsonl'), extras.transcript)
