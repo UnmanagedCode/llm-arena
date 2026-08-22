@@ -100,6 +100,25 @@ test('GET /api/arena lists the pool before the arena has ever run', async () => 
   })
 })
 
+test('GET /api/arena groups byte-identical submits into one entrant carrying its dupes', async () => {
+  const root = tmp()
+  const { runsDir } = arenaEnv(root)
+  seedRun(runsDir, 'alpha', { tag: 'alpha' }, {
+    replays: {
+      'submit-001.cs': 'class Same {}', 'submit-001.json': '{"agents":[]}',
+      'submit-002.cs': 'class Same {}', 'submit-002.json': '{"agents":[]}',
+    },
+  })
+  await withApp(async (base) => {
+    const started = await post(base, '/api/arena/start')
+    assert.equal(started.status, 200)
+    const after = await json(`${base}/api/arena`)
+    assert.deepEqual(after.body.competitors.map((c) => c.id), ['alpha@submit-001'], 'one entrant per distinct source')
+    assert.deepEqual(after.body.competitors[0].dupes, ['alpha@submit-002'])
+    assert.ok(!JSON.stringify(after.body).includes(root), 'the response must not leak host paths')
+  })
+})
+
 test('start then start again is 409; stop reports what it stopped', async () => {
   const root = tmp()
   const { runsDir } = arenaEnv(root)

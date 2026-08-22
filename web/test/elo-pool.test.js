@@ -293,3 +293,58 @@ test('fingerprint is content-based and null for a missing file', () => {
   assert.notEqual(pool().fingerprint(a), pool().fingerprint(b))
   assert.equal(pool().fingerprint(path.join(root, 'nope.cs')), null)
 })
+
+// --- grouping: byte-identical sources within one tag are ONE entrant ---------
+
+test('byte-identical submits within one tag collapse into one entry under the LOWEST slot id', () => {
+  const runsDir = poolEnv(tmp())
+  seedWithSnapshots(runsDir, 'r1', {
+    'submit-001': 'version A', 'submit-002': 'version B', 'submit-003': 'version A',
+  })
+  const entries = pool().scanPool()
+  assert.deepEqual(ids(entries), ['r1@submit-001', 'r1@submit-002'], 'one entry per distinct source')
+  const canon = entries.find((e) => e.slot === 'r1@submit-001')
+  assert.deepEqual(canon.dupes, ['r1@submit-003'], 'the aliased slot rides along by id')
+  assert.equal(canon.fp, pool().fingerprint(path.join(runsDir, 'r1', 'replays', 'submit-001.cs')))
+  assert.deepEqual(entries.find((e) => e.slot === 'r1@submit-002').dupes, [])
+})
+
+test('identical bytes under DIFFERENT tags stay separate entrants', () => {
+  const runsDir = poolEnv(tmp())
+  seedWithSnapshots(runsDir, 'r1', { 'submit-001': 'the very same bytes' })
+  seedWithSnapshots(runsDir, 'r2', { 'submit-001': 'the very same bytes' })
+  const entries = pool().scanPool()
+  assert.deepEqual(ids(entries), ['r1@submit-001', 'r2@submit-001'], 'grouping is scoped per run tag')
+  for (const e of entries) assert.deepEqual(e.dupes, [], 'nothing is aliased across tags')
+})
+
+test('a later duplicate never dethrones the canonical slot, and admit stores ONE record', () => {
+  const runsDir = poolEnv(tmp())
+  seedWithSnapshots(runsDir, 'r1', { 'submit-001': 'unchanged bot' })
+  const store = emptyStore()
+  pool().admit(store, pool().scanPool())
+  assert.deepEqual(Object.keys(store.competitors), ['r1@submit-001'])
+
+  // The run resumes and re-submits the same bytes under a new attempt number.
+  seedWithSnapshots(runsDir, 'r1', { 'submit-001': 'unchanged bot', 'submit-002': 'unchanged bot' })
+  const entries = pool().scanPool()
+  assert.deepEqual(ids(entries), ['r1@submit-001'], 'the canonical slot is stable')
+  assert.deepEqual(entries[0].dupes, ['r1@submit-002'])
+
+  const second = pool().admit(store, pool().scanPool())
+  assert.equal(second.changed, false, 'an alias adds no record, so admission is a no-op')
+  assert.deepEqual(Object.keys(store.competitors), ['r1@submit-001'], 'never a second rating for the same bytes')
+})
+
+test('view forwards the aliased slots as dupes, still without filesystem paths', () => {
+  const runsDir = poolEnv(tmp())
+  seedWithSnapshots(runsDir, 'r1', { 'submit-001': 'same', 'submit-002': 'same', 'submit-003': 'different' })
+  const p = pool()
+  const store = emptyStore()
+  p.admit(store, p.scanPool())
+  const rows = p.view(store, p.scanPool())
+  const byId = Object.fromEntries(rows.map((r) => [r.id, r]))
+  assert.deepEqual(byId['r1@submit-001'].dupes, ['r1@submit-002'])
+  assert.deepEqual(byId['r1@submit-003'].dupes, [])
+  for (const row of rows) assert.equal(row.sourcePath, undefined)
+})

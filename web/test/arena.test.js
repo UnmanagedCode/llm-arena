@@ -102,6 +102,36 @@ test('start plays matches continuously and persists ratings, counts and the log'
   }
 })
 
+test('byte-identical submits within one run are ONE competitor and never play each other', async () => {
+  const root = tmp()
+  const { runsDir, eloFile } = arenaEnv(root)
+  // One run re-submitted its unchanged solution: two slots, same bytes.
+  const source = 'class Dup {}'
+  seedRun(runsDir, 'duprun', { tag: 'duprun' }, {
+    replays: {
+      'submit-001.cs': source, 'submit-001.json': '{"agents":[]}',
+      'submit-002.cs': source, 'submit-002.json': '{"agents":[]}',
+    },
+  })
+  seedCompetitor(runsDir, 'other', 'class Other {}')
+  const arena = require('../lib/arena')
+
+  arena.start()
+  const s = await waitForMatches(eloFile, 3)
+  arena.stop()
+  await arena.whenIdle()
+
+  assert.deepEqual(Object.keys(s.competitors).sort(), ['duprun@submit-001', 'other@submit-001'],
+    'the duplicate slot must never become its own competitor')
+  for (const m of s.matches) {
+    assert.ok(m.a !== 'duprun@submit-002' && m.b !== 'duprun@submit-002', 'no match may involve the aliased slot')
+    assert.notEqual(m.a, m.b)
+  }
+  for (const key of Object.keys(s.pairAttempts)) {
+    assert.ok(!key.includes('duprun@submit-002'), `pairAttempts must never name the aliased slot, saw ${key}`)
+  }
+})
+
 test('a draw is recorded as a draw for both sides', async () => {
   const root = tmp()
   const { runsDir, eloFile } = arenaEnv(root, { FAKE_MAKE_SCORES: '5,5' })

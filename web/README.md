@@ -60,7 +60,9 @@ Then open http://localhost:8930 (override with `PORT`). `npm test` runs the suit
   into the ratings; **Stop** is immediate (the in-flight match is discarded and not recorded).
   Competitors come from run history with no registration step: every run's `submit-NNN.cs`
   snapshot, plus — only for a **finished** run with **no submit** — its highest `test-NNN.cs`, else
-  its final `solution.cs`. New submissions join automatically at a provisional rating. Standings
+  its final `solution.cs`. Byte-identical snapshots within one run are one competitor (shown as
+  *+N dupes*) and never play each other; identical sources under different tags stay separate.
+  New submissions join automatically at a provisional rating. Standings
   (rating, games, W/L/D) and a recent-match log with rating deltas live-update over SSE. Ratings,
   counts, the log and the per-pair scheduling counts persist to `harness/arena/elo.json`
   (`ARENA_ELO_FILE`), so the arena resumes after a stop or a server restart. Opponents are drawn at
@@ -99,8 +101,8 @@ source of truth for isolation, archiving, and meta.
 | `lib/opponents.js` | The opponent roster (`mcp/opponents/opponents.json`): read/write, promote a run snapshot by reference, and resolve references to agent commands at launch. |
 | `lib/prepare-opponents.js` | CLI seam `harness/run-one.sh` calls to do that resolution for one launch. |
 | `lib/elo.js` | Pure ELO decisions: rating updates, K/provisional, pairing selection, standings order. |
-| `lib/elo-store.js` | The arena's persistent ratings + match log (`harness/arena/elo.json`), written atomically. |
-| `lib/elo-pool.js` | Which solutions are competitors (the pool rule), admission, slot-identity fingerprints, standings view. |
+| `lib/elo-store.js` | The arena's persistent ratings + match log (`harness/arena/elo.json`), written atomically; v1/v2 stores migrate forward (v3 folds byte-identical duplicates). |
+| `lib/elo-pool.js` | Which solutions are competitors (the pool rule, deduped by content within each tag), admission, slot-identity fingerprints, standings view. |
 | `lib/arena.js` | The arena scheduler: pair → play through `match.js` → rate → persist, one match at a time. |
 | `lib/status.js` | Toolchain versions, build state (file existence), ollama tags. |
 | `lib/manage.js` | Resume / promote / reset / build (shell out to the Makefiles). |

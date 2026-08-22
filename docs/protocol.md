@@ -194,9 +194,12 @@ config:{startRating,provisionalGames,kProvisional,kSettled}, competitors[], matc
   competitors); the loop rescans every `arena.IDLE_POLL_MS`.
 - `warnings` = `[{id,reason}]` — competitors retired because their slot's source bytes changed.
 - `competitors[]` = `{id, tag, version, kind, generation, rating, games, wins, losses, draws,
-  fingerprint, firstSeen, lastPlayed, retired, retiredReason, label, available, provisional, rank}`,
-  strongest first; retired rows sort last with `rank: null`. `available` is derived per request from
-  the pool scan (a deleted run keeps its ratings but stops being scheduled).
+  fingerprint, firstSeen, lastPlayed, retired, retiredReason, label, available, dupes, provisional,
+  rank}`, strongest first; retired rows sort last with `rank: null`. `available` is derived per
+  request from the pool scan (a deleted run keeps its ratings but stops being scheduled). `dupes`
+  lists the sibling slots **in the same run tag** whose source bytes are identical to this
+  entrant's — they share this one row and are never scheduled separately (empty when there are
+  none).
 - `matches[]` = the newest `arena.LOG_ROWS` log entries, **newest first**:
   `{at, matchId, a, b, aLabel, bLabel, scores:{a,b}|null, result:"a"|"b"|"draw"|"unrated",
   reason, ratingBefore:{a,b}, delta:{a,b}}`. `result:"unrated"` means no rating changed and
@@ -204,9 +207,10 @@ config:{startRating,provisionalGames,kProvisional,kSettled}, competitors[], matc
 
 A competitor **id** is `<tag>@<version>`, where version is `submit-NNN`, `test-NNN` or `final`
 (the run's archived `solution.cs`), plus a `#<generation>` suffix after a slot reuse. `@` and `#`
-are outside the tag charset and the snapshot grammar, so an id parses unambiguously. Which
-artifacts become competitors is the pool rule in
-[features.md](features.md#web-control-surface-web) and
+are outside the tag charset and the snapshot grammar, so an id parses unambiguously. Identity is
+per slot, but byte-identical sources within one tag collapse onto one entrant (the lowest slot id
+of the group, with the rest in `dupes`) before pairing. Which artifacts become competitors is the
+pool rule in [features.md](features.md#web-control-surface-web) and
 [architecture.md](architecture.md#elo-arena).
 
 `GET /api/arena/stream` SSE events:

@@ -13,6 +13,14 @@
 // below). `@` and `#` are outside the tag charset (history.safeTag) and outside
 // the snapshot grammar (history.js SNAPSHOT_ID), so an id parses unambiguously.
 //
+// WITHIN one tag, though, byte-identical sources are ONE ENTRANT: scanPool()
+// groups candidates by content fingerprint BEFORE admission, so resubmitted
+// unchanged code shares a rating row instead of splitting the schedule. The
+// fingerprint is therefore both the WITHIN-TAG GROUPING KEY and the tamper
+// detector below — but never the storage key: records stay keyed per slot, and
+// sources under DIFFERENT tags never merge (a resumed run's copy is deliberately
+// its own competitor).
+//
 // The rule above is what makes slot identity sound: snapshots are written once by
 // mcp/server.js's runWithBudget and thereafter only COPIED (work copy → archive)
 // byte-for-byte, and the `final` entry is only admitted once the run has stopped
@@ -78,11 +86,43 @@ function labelFor(tag, version) {
 }
 
 // Every competitor the pool currently offers, as
-// { slot, tag, version, kind, label, sourcePath }.
+// { slot, tag, version, kind, label, sourcePath, fp, dupes }.
+//
+// Byte-identical candidates WITHIN a tag collapse onto the group's LOWEST slot
+// id — stable, because snapshots only ever gain higher attempt numbers, so a
+// later duplicate never dethrones the canonical slot. The aliased slots ride
+// along as `dupes` (slot ids only; view() forwards them for the UI). Sources
+// under DIFFERENT tags never group, and an unreadable file passes through alone
+// (fp null) rather than merging with an unknown fingerprint.
 function scanPool() {
   const out = []
-  const push = (tag, version, kind, sourcePath) => {
-    out.push({ slot: slotId(tag, version), tag, version, kind, label: labelFor(tag, version), sourcePath })
+  const emit = (tag, candidate, fp, dupes) => {
+    out.push({
+      slot: slotId(tag, candidate.version),
+      tag,
+      version: candidate.version,
+      kind: candidate.kind,
+      label: labelFor(tag, candidate.version),
+      sourcePath: candidate.sourcePath,
+      fp,
+      dupes,
+    })
+  }
+  const emitTag = (tag, candidates) => {
+    const groups = new Map() // fingerprint -> [candidate]
+    for (const c of candidates) {
+      c.fp = fingerprint(c.sourcePath) // computed once here; admit() reuses it
+      if (!c.fp) {
+        emit(tag, c, null, [])
+        continue
+      }
+      if (!groups.has(c.fp)) groups.set(c.fp, [])
+      groups.get(c.fp).push(c)
+    }
+    for (const members of groups.values()) {
+      const sorted = [...members].sort((a, b) => (slotId(tag, a.version) < slotId(tag, b.version) ? -1 : 1))
+      emit(tag, sorted[0], sorted[0].fp, sorted.slice(1).map((m) => slotId(tag, m.version)))
+    }
   }
   for (const row of history.list()) {
     const tag = row.tag
@@ -94,10 +134,12 @@ function scanPool() {
     }
     const submits = snapshots.filter((s) => s.kind === 'submit')
     if (submits.length) {
+      const candidates = []
       for (const s of submits) {
         const p = snapshotPath(tag, s.id)
-        if (p) push(tag, s.id, 'submit', p)
+        if (p) candidates.push({ version: s.id, kind: 'submit', sourcePath: p })
       }
+      emitTag(tag, candidates)
       continue // a run with >=1 submit contributes ONLY its submits
     }
     // The fallback entry is immutable only once the run has stopped writing, so
@@ -107,11 +149,11 @@ function scanPool() {
     if (tests.length) {
       const latest = tests.reduce((best, s) => (s.attempt > best.attempt ? s : best), tests[0])
       const p = snapshotPath(tag, latest.id)
-      if (p) push(tag, latest.id, 'test', p)
+      if (p) emitTag(tag, [{ version: latest.id, kind: 'test', sourcePath: p }])
       continue
     }
     const solution = history.solutionPath(tag)
-    if (fs.existsSync(solution)) push(tag, FINAL_VERSION, 'final', solution)
+    if (fs.existsSync(solution)) emitTag(tag, [{ version: FINAL_VERSION, kind: 'final', sourcePath: solution }])
   }
   return out
 }
@@ -145,7 +187,7 @@ function admit(store, pool, now = new Date().toISOString()) {
   let changed = false
   const warnings = []
   for (const entry of pool) {
-    const fp = fingerprint(entry.sourcePath)
+    const fp = entry.fp ?? fingerprint(entry.sourcePath) // scanPool already fingerprinted for grouping
     if (!fp) continue // unreadable right now: leave the pool as-is, treat as unavailable
     const { live, maxGeneration } = slotRecords(store, entry.slot)
     if (live && live.rec.fingerprint === fp) continue
@@ -181,7 +223,8 @@ function admit(store, pool, now = new Date().toISOString()) {
 // derived from the pool scan (a run deleted from History leaves its ratings and
 // log entries intact but takes it out of the schedule). This is what the HTTP API
 // serves, so it carries no filesystem paths — arena.js resolves a chosen
-// competitor's source through sideFor() instead.
+// competitor's source through sideFor() instead. The aliased slots behind an
+// entrant are forwarded as `dupes` (slot ids), so the UI can show "+N dupes".
 function view(store, pool) {
   const bySlot = new Map(pool.map((e) => [e.slot, e]))
   const rows = Object.entries(store.competitors).map(([id, rec]) => {
@@ -195,6 +238,7 @@ function view(store, pool) {
       id,
       label: rec.tag ? labelFor(rec.tag, rec.version) : id,
       available,
+      dupes: entry ? entry.dupes : [],
     }
   })
   return elo.rank(rows)
