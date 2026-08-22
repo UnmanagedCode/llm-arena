@@ -301,9 +301,10 @@
         <p id="arena-warnings" class="msg err" hidden></p>
         <p class="msg">Competitors are every run's <code>submit-NNN</code> snapshot, plus — for a
           finished run with no submit — its latest <code>test-NNN</code> snapshot, else its final
-          <code>solution.cs</code>. New submissions join automatically at a provisional rating.
-          Matches are played without a seed, so a rematch is a new game; ratings, games and the
-          match log persist across restarts.</p>
+          <code>solution.cs</code>. Byte-identical snapshots within one run count as a single
+          competitor (shown as <em>+N dupes</em>). New submissions join automatically at a
+          provisional rating. Matches are played without a seed, so a rematch is a new game;
+          ratings, games and the match log persist across restarts.</p>
       </div>
 
       <!-- aside first: .split's fixed-width column is the FIRST grid child, and the

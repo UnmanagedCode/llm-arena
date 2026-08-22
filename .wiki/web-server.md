@@ -435,19 +435,30 @@ and `run-one.sh`'s `archive()` opens with `rm -rf runs/$TAG`. So starting a fres
 already-archived tag, or History → Delete then reusing the tag, silently replaces the bytes behind
 a slot id. Fixing `runs.start()` was explicitly left out of the arena's scope.
 
-The defense is a `fingerprint` (sha256/16 of the source) stored on each competitor as a **tamper
-detector, never as the key**: on a mismatch `elo-pool.admit()` retires the old record
-(`retired: true` + reason, kept in standings so the match log's references to it still resolve) and
-admits the new bytes at the next `#<generation>`. Don't "simplify" this into content-hash identity
-without revisiting the decision, and don't drop the fingerprint — without it an earned rating
-silently transfers to different code.
+The stored `fingerprint` (sha256/16 of the source) now answers two DIFFERENT questions — keep the
+halves separate when touching this code:
+
+- **Within one tag, the ENTRANT is `(tag, fingerprint)`** (since schema v3): `scanPool()` groups
+  candidates by fingerprint BEFORE admission, so byte-identical submissions share one rating row
+  under the group's LOWEST slot id (stable, because snapshots only gain higher attempt numbers)
+  and are never scheduled against each other; the aliased slots ride along read-only as the row's
+  `dupes`. Grouping is scoped per run tag — identical bytes under DIFFERENT tags stay separate
+  entrants. Do NOT regress to one entrant per slot: that is exactly the duplicate-rating /
+  wasted-pairing wart v3 removed.
+- **Storage identity is still slot + generation, never bytes**: records stay keyed
+  `<tag>@<version>#<gen>`, and a fingerprint MISMATCH on a known slot means tag reuse —
+  `elo-pool.admit()` retires the old record (`retired: true` + reason, kept in standings so the
+  match log's references to it still resolve) and admits the new bytes at the next
+  `#<generation>`. Don't "simplify" this into pure content-hash identity either: an earned rating
+  must never silently transfer to different code.
 
 Two related things worth not re-deriving:
 
-- **A resume duplicates a competitor rather than mutating one.** `RESUME_SRC` hydrates the new
-  tag's `replays/` from the source archive, so `foo-r2@submit-001` is byte-identical to
-  `foo@submit-001` and enters as a *second* competitor with its own rating. Accepted as a
-  documented wart of slot identity (content hashing would have deduped it).
+- **A resume duplicates a competitor rather than mutating one — still, by design, after v3.**
+  `RESUME_SRC` hydrates the new tag's `replays/` from the source archive, so `foo-r2@submit-001`
+  is byte-identical to `foo@submit-001` and enters as a *second* competitor with its own rating.
+  Grouping is scoped per tag, so the resumed copy stays separate from its source; only duplicates
+  WITHIN one tag collapse.
 - **`unavailable` ≠ `retired`.** A deleted run leaves its competitor with ratings and log entries
   intact but out of the schedule; `available` is derived per request from the pool scan, never
   persisted.
@@ -482,12 +493,18 @@ reader can't re-derive:
   degenerates to "everyone" in a 3-bot pool, i.e. does nothing where the pool is smallest. The band
   widens while *either* side is provisional, because a Δ computed from two unsettled ratings is noise.
 
-`elo.json` went to **schema v2** for this, and v1 is the one version that migrates instead of being
-refused. **It is a one-way door**: `elo-store.load()` tests `!== SCHEMA_VERSION` (not `>`), so an
-older build refuses a v2 file just as loudly. The migration therefore copies the v1 file to
-`elo.json.v1.bak` with `COPYFILE_EXCL` (never clobbering an older backup) and its `console.warn`
-says the rollback will be refused. If you bump the version again, keep that copy-aside — the file
-holds rating history nobody can regenerate.
+`elo.json` is now **schema v3**, and v1/v2 migrate forward instead of being refused. **Each step is
+a one-way door**: `elo-store.load()` tests `!== SCHEMA_VERSION` (not `>`), so an older build refuses
+a newer file just as loudly. v1→v2 copies the file to `elo.json.v1.bak` with `COPYFILE_EXCL` (never
+clobbering an older backup) and its `console.warn` says the rollback will be refused. v2→v3 keeps
+the same copy-aside discipline (`elo.json.v2.bak`, per-path latched warning) before folding
+byte-identical duplicates into their canonical record — games-weighted mean rating, SUMMED
+games/W/L/D (so provisional status derives from the pooled count), remapped+summed `pairAttempts`
+with self-pair keys dropped, folded records deleted (match-log rows embed their own labels, so
+history still renders). A store chaining straight from v1 keeps NO `.v2.bak` — the `.v1.bak`
+already preserves the original bytes, and a ".v2" copy of v1 content would mislabel what it
+preserves. If you bump the version again, keep that copy-aside — the file holds rating history
+nobody can regenerate.
 
 ## The arena reuses match.js untouched — and must stand down before the match reap
 

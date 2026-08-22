@@ -93,6 +93,12 @@ Start it with `make web` (default http://localhost:8930). Tabs:
     submits (nothing that is still being written). A new submit snapshot appearing on disk joins
     the pool automatically at a provisional rating while the arena runs. `baseline` and `boss` are
     not competitors — ratings are relative to the solutions.
+  - **Byte-identical snapshots within one run are one competitor.** Sources are grouped by content
+    fingerprint *inside* each run tag, before pairing: a re-submitted unchanged solution shares the
+    rating row of its canonical slot (the lowest slot id, shown as *+N dupes*) instead of earning a
+    second rating and wasting pairings. Identical sources under **different** tags stay separate
+    entrants. An existing store's duplicates fold into the canonical record on migration (pooled
+    evidence — see [architecture.md](architecture.md#on-disk-state)).
   - **Ratings** start at `elo.START_RATING` and move at `K_PROVISIONAL` until a competitor has
     played `PROVISIONAL_GAMES` games, then at `K_SETTLED` (`web/lib/elo.js` owns these; the values
     are served in `GET /api/arena`'s `config`). Each side uses its own K, so a newcomer cannot yank
@@ -118,10 +124,11 @@ Start it with `make web` (default http://localhost:8930). Tabs:
     played **without** a seed, so a rematch of the same pair is a new game. Unchanged sources are
     played from the match build cache, so a rematch skips compiling.
   - **Standings** show rank, competitor, rating, games, W/L/D and last played, live-updating while
-    running, next to a recent-match log with each game's score and rating deltas. A competitor
-    whose run was deleted becomes **unavailable** (kept in the table, not scheduled). If a run tag
-    is reused so a slot's source bytes change, the old competitor is **retired** with a warning
-    banner and the new bytes enter as a fresh provisional entry — an earned rating is never
+    running, next to a recent-match log with each game's score and rating deltas. An entrant that
+    aliases byte-identical sibling slots carries a **+N dupes** badge (tooltip names them). A
+    competitor whose run was deleted becomes **unavailable** (kept in the table, not scheduled). If
+    a run tag is reused so a slot's source bytes change, the old competitor is **retired** with a
+    warning banner and the new bytes enter as a fresh provisional entry — an earned rating is never
     silently transferred to different code.
   - Limitations. Only the arena's most recent match stays inspectable: older ones are pruned out of
     the Match tab's ring on purpose, so a running arena adds only ~2 entries there rather than one

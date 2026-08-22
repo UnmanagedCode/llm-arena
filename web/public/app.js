@@ -774,10 +774,12 @@ function closeArena() {
 
 function arenaCompetitorCell(c) {
   const label = c.label || c.id
+  const dupes = c.dupes ? c.dupes.length : 0
   const flags = [
     c.provisional ? '<span class="badge prov">provisional</span>' : '',
     c.retired ? `<span class="badge off" title="${esc(c.retiredReason || '')}">retired</span>` : '',
     !c.retired && !c.available ? '<span class="badge off" title="its source is no longer on disk">unavailable</span>' : '',
+    dupes ? `<span class="badge" title="same bytes as ${esc(c.dupes.join(', '))}">+${dupes} dupe${dupes === 1 ? '' : 's'}</span>` : '',
   ].join('')
   return `${esc(label)} ${flags}`
 }

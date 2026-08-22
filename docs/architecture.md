@@ -245,8 +245,8 @@ Four modules, split by responsibility, over the existing match path:
 |---|---|
 | `web/lib/elo.js` | Pure decisions: `expected`/`kFor`/`applyResult`/`rank`, the pairing kernel (`pairKey`/`bandFor`/`pairWeight`/`pickPair`) + the tuning constants. No disk, no clock, and no `Math.random()` — chance is injected. |
 | `web/lib/rng.js` | `makeRng(seed)` — the seeded generator `pickPair` samples with (mulberry32, no dependency). |
-| `web/lib/elo-store.js` | `elo.json` load/save (atomic, versioned, v1→v2 migration), `appendMatch` + the `MAX_HISTORY` trim, `bumpPair`. |
-| `web/lib/elo-pool.js` | Disk discovery (`scanPool`), admission + slot-identity policing (`admit`), the read-only standings `view`, and `sideFor` (competitor → Match side + version). |
+| `web/lib/elo-store.js` | `elo.json` load/save (atomic, versioned, v1→v2→v3 migrations), `appendMatch` + the `MAX_HISTORY` trim, `bumpPair`. |
+| `web/lib/elo-pool.js` | Disk discovery (`scanPool`, grouping byte-identical sources per tag), admission + slot-identity policing (`admit`), the read-only standings `view`, and `sideFor` (competitor → Match side + version). |
 | `web/lib/arena.js` | The scheduler loop; the only writer of the store. Exposes `start`/`stop`/`status`/`bus`. |
 
 **Loop** (one iteration): `scanPool()` → `admit()` (persist + emit if anything changed) →
@@ -300,7 +300,14 @@ the arena's own `log` event.
   an archived tag (or Delete-then-reuse) replaces the bytes behind a slot. Each competitor
   therefore stores a `fingerprint` (sha256/16 of its source) as a **tamper detector**: a mismatch
   retires the old record (kept, so log references stay valid) and admits the new bytes at the next
-  generation. See [.wiki/web-server.md](../.wiki/web-server.md).
+  generation.
+- **Within one tag, byte-identical sources are one entrant.** `scanPool()` groups candidates by
+  fingerprint *before* admission, so a re-submitted unchanged solution never earns a second rating
+  or wastes pairings; the group collapses onto its lowest slot id, stable because snapshots only
+  gain higher attempt numbers, with the aliased slots surfaced read-only as the row's `dupes`.
+  Grouping is scoped per tag: identical bytes under different tags stay separate entrants. The
+  fingerprint thus serves double duty — within-tag grouping key AND tamper detector — while
+  records stay keyed per slot; see [.wiki/web-server.md](../.wiki/web-server.md).
 - Nothing here changes build inputs, key material or `match.sh`'s flags, so `CACHE_VERSION` is
   unaffected.
 
@@ -335,6 +342,15 @@ the arena's own `log` event.
     pre-migration file is copied to `elo.json.v1.bak` (`COPYFILE_EXCL`, so an existing backup is
     never clobbered) because an older build's `load()` refuses v2 outright — the `console.warn`
     says so. Best-effort: a failed copy warns and never fails the load.
+  - **v2 → v3 folds byte-identical duplicates** that predate per-tag grouping. Live records sharing
+    a `(tag, fingerprint)` merge into their canonical record — the lowest id of the group: rating
+    becomes the games-weighted mean, games/W/L/D sum (so provisional/settled status derives from
+    the pooled count), firstSeen/lastPlayed take min/max, and `pairAttempts` keys remap onto
+    canonical ids with counts summed (keys whose two sides collapse together are dropped). Folded
+    records are deleted — match-log rows embed their own labels, so history still renders. Same
+    backup discipline as v1→v2 (`elo.json.v2.bak`, latched per-path warning); a store chaining
+    straight from v1 keeps no `.v2.bak` (the `.v1.bak` holds the original bytes) and warns once.
+    Retired generations, other tags' records, and records without a fingerprint never fold.
 - `web/data/claude-models.json` — the curated editable claude model list.
 
 All web paths are overridable via env (see web/README.md) — the seam tests use.
